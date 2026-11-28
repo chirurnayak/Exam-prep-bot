@@ -1,0 +1,104 @@
+# ============================================================
+# ExamMate AI — .gitignore
+# ============================================================
+
+# ── Python ──────────────────────────────────────────────────
+__pycache__/
+*.py[cod]
+*.pyo
+*.pyd
+*.pyc
+.Python
+*.egg
+*.egg-info/
+dist/
+build/
+eggs/
+parts/
+var/
+sdist/
+develop-eggs/
+.installed.cfg
+lib/
+lib64/
+*.so
+
+# Virtual environments
+backend/venv/
+backend/.venv/
+venv/
+.venv/
+ENV/
+env/
+
+# ── FastAPI / Uvicorn ────────────────────────────────────────
+*.log
+
+# ── Database ─────────────────────────────────────────────────
+backend/exammate.db
+backend/*.db
+backend/*.sqlite
+backend/*.sqlite3
+*.db-shm
+*.db-wal
+
+# ── ChromaDB (vector store — regenerated from PDFs) ──────────
+backend/chromadb_data/
+
+# ── Uploaded PDFs & Study Materials ──────────────────────────
+backend/uploads/
+backend/sample_materials/
+
+# ── HuggingFace / Sentence Transformers model cache ──────────
+# (large binary files; re-downloaded on first run)
+backend/.cache/
+.cache/
+
+# ── Node / Frontend ──────────────────────────────────────────
+frontend/node_modules/
+frontend/dist/
+frontend/.vite/
+node_modules/
+
+# npm / pnpm / yarn
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+pnpm-debug.log*
+.pnpm-store/
+
+# ── Environment & Secrets ────────────────────────────────────
+.env
+.env.local
+.env.development.local
+.env.test.local
+.env.production.local
+backend/.env
+frontend/.env
+
+# ── OS ───────────────────────────────────────────────────────
+.DS_Store
+Thumbs.db
+desktop.ini
+$RECYCLE.BIN/
+
+# ── IDE / Editor ─────────────────────────────────────────────
+.vscode/
+.idea/
+*.swp
+*.swo
+*~
+.project
+.classpath
+
+# ── Testing & Coverage ───────────────────────────────────────
+.pytest_cache/
+.coverage
+coverage/
+htmlcov/
+.tox/
+
+# ── Misc ─────────────────────────────────────────────────────
+*.bak
+*.tmp
+*.temp

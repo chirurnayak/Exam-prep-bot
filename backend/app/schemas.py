@@ -1,0 +1,157 @@
+from pydantic import BaseModel, Field
+from typing import List, Optional, Dict, Any
+from datetime import datetime
+
+# Settings Schemas
+class SettingsBase(BaseModel):
+    student_name: str = "Student"
+    target_class: str = "Class 10"
+    favorite_subject: str = "Science"
+    ollama_url: str = "http://localhost:11434"
+    selected_model: str = "llama3"
+    default_response_style: str = "detailed"
+
+class SettingsResponse(SettingsBase):
+    id: int
+    created_at: datetime
+    updated_at: datetime
+
+    class Config:
+        from_attributes = True
+
+# Document Schemas
+class DocumentResponse(BaseModel):
+    id: int
+    filename: str
+    file_size: int
+    page_count: int
+    chunk_count: int
+    subject: str
+    class_grade: str
+    uploaded_at: datetime
+
+    class Config:
+        from_attributes = True
+
+class DocumentChunkResponse(BaseModel):
+    id: int
+    chunk_index: int
+    page_number: int
+    content: str
+
+    class Config:
+        from_attributes = True
+
+# Chat Schemas
+class MessageSource(BaseModel):
+    document: str
+    page: int
+    snippet: str
+
+class ChatMessageCreate(BaseModel):
+    message: str
+    conversation_id: Optional[int] = None
+    document_id: Optional[int] = None
+    subject: Optional[str] = "General"
+    class_grade: Optional[str] = "Class 10"
+    response_style: Optional[str] = "detailed" # simple, detailed, 2-mark, 5-mark, 10-mark, point-wise, examples
+
+class ChatMessageResponse(BaseModel):
+    id: int
+    conversation_id: int
+    sender: str
+    content: str
+    response_style: Optional[str] = None
+    sources: Optional[List[Dict[str, Any]]] = None
+    created_at: datetime
+
+    class Config:
+        from_attributes = True
+
+class ChatConversationResponse(BaseModel):
+    id: int
+    title: str
+    document_id: Optional[int] = None
+    subject: str
+    class_grade: str
+    response_style: str
+    created_at: datetime
+    updated_at: datetime
+    messages: Optional[List[ChatMessageResponse]] = []
+
+    class Config:
+        from_attributes = True
+
+# Quiz Schemas
+class QuizCreateRequest(BaseModel):
+    title: Optional[str] = None
+    subject: str = "Science"
+    class_grade: str = "Class 10"
+    topic: str
+    difficulty: str = "Medium" # Easy, Medium, Hard
+    question_count: int = 5
+    document_id: Optional[int] = None
+
+class QuizQuestionResponse(BaseModel):
+    id: int
+    question_text: str
+    question_type: str
+    options: Optional[List[str]] = None
+    marks: int = 1
+
+    class Config:
+        from_attributes = True
+
+class QuizDetailResponse(BaseModel):
+    id: int
+    title: str
+    subject: str
+    class_grade: str
+    topic: str
+    difficulty: str
+    question_count: int
+    document_id: Optional[int] = None
+    created_at: datetime
+    questions: List[QuizQuestionResponse]
+
+    class Config:
+        from_attributes = True
+
+class QuizSubmitAnswer(BaseModel):
+    question_id: int
+    answer: str
+
+class QuizSubmitRequest(BaseModel):
+    answers: List[QuizSubmitAnswer]
+
+class QuestionEvaluation(BaseModel):
+    question_id: int
+    question_text: str
+    user_answer: str
+    correct_answer: str
+    is_correct: bool
+    explanation: str
+    marks_awarded: float
+    total_marks: float
+
+class QuizAttemptResultResponse(BaseModel):
+    id: int
+    quiz_id: int
+    score: float
+    total_marks: int
+    percentage: float
+    completed_at: datetime
+    evaluations: List[QuestionEvaluation]
+
+    class Config:
+        from_attributes = True
+
+# Dashboard Stats Schema
+class DashboardStatsResponse(BaseModel):
+    total_documents: int
+    total_questions_asked: int
+    total_quizzes_completed: int
+    recent_conversations: List[ChatConversationResponse]
+    recent_quiz_results: List[Any]
+    current_settings: SettingsBase
+    ollama_status: Dict[str, Any]
