@@ -46,4 +46,20 @@ export const settingsApi = {
   getModels: (url) => api.get('/settings/models', { params: { url } }),
 };
 
+export const studyPlannerApi = {
+  list: () => api.get('/study-planner/plans'),
+  get: (id) => api.get(`/study-planner/plans/${id}`),
+  generate: (payload) => api.post('/study-planner/plans', payload),
+  updateTask: (id, payload) => api.patch(`/study-planner/tasks/${id}`, payload),
+  delete: (id) => api.delete(`/study-planner/plans/${id}`),
+};
+
+export const timetableApi = {
+  list: () => api.get('/timetable/sessions'),
+  create: (payload) => api.post('/timetable/sessions', payload),
+  update: (id, payload) => api.patch(`/timetable/sessions/${id}`, payload),
+  delete: (id) => api.delete(`/timetable/sessions/${id}`),
+  fromPlan: (planId) => api.post(`/timetable/from-plan/${planId}`),
+};
+
 export default api;

@@ -16,7 +16,7 @@ UPLOADS_DIR.mkdir(parents=True, exist_ok=True)
 CHROMADB_DIR.mkdir(parents=True, exist_ok=True)
 
 DEFAULT_OLLAMA_URL = os.getenv("OLLAMA_URL", "http://localhost:11434")
-DEFAULT_OLLAMA_MODEL = os.getenv("OLLAMA_MODEL", "llama3")
+DEFAULT_OLLAMA_MODEL = os.getenv("OLLAMA_MODEL", "qwen2.5:3b")
 EMBEDDING_MODEL_NAME = os.getenv("EMBEDDING_MODEL", "all-MiniLM-L6-v2")
 
 MAX_FILE_SIZE_MB = 30

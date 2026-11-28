@@ -40,6 +40,9 @@ def create_conversation(
     class_grade: str = "Class 10",
     response_style: str = "detailed",
     document_id: int = None,
+    education_level: str = "School",
+    branch: str = "General",
+    semester: str = "",
     db: Session = Depends(get_db)
 ):
     conv = ChatConversation(
@@ -47,6 +50,9 @@ def create_conversation(
         subject=subject,
         class_grade=class_grade,
         response_style=response_style,
+        education_level=education_level,
+        branch=branch,
+        semester=semester,
         document_id=document_id
     )
     db.add(conv)
@@ -129,6 +135,9 @@ async def send_chat_message(payload: ChatMessageCreate, db: Session = Depends(ge
             subject=payload.subject or "Science",
             class_grade=payload.class_grade or "Class 10",
             response_style=payload.response_style or "detailed",
+            education_level=payload.education_level or "School",
+            branch=payload.branch or "General",
+            semester=payload.semester or "",
             document_id=payload.document_id
         )
         db.add(conversation)
@@ -172,7 +181,7 @@ async def send_chat_message(payload: ChatMessageCreate, db: Session = Depends(ge
     # Get settings for Ollama configuration
     setting = db.query(StudentSetting).first()
     ollama_url = setting.ollama_url if setting else "http://localhost:11434"
-    selected_model = setting.selected_model if setting else "llama3"
+    selected_model = setting.selected_model if setting else "qwen2.5:3b"
 
     # Build prompt
     prompt = ollama_service.build_prompt(
@@ -180,6 +189,9 @@ async def send_chat_message(payload: ChatMessageCreate, db: Session = Depends(ge
         class_grade=payload.class_grade or conversation.class_grade,
         subject=payload.subject or conversation.subject,
         response_style=payload.response_style or conversation.response_style,
+        education_level=payload.education_level or conversation.education_level,
+        branch=payload.branch or conversation.branch,
+        semester=payload.semester or conversation.semester,
         context_chunks=context_chunks,
         chat_history=history
     )
@@ -189,7 +201,9 @@ async def send_chat_message(payload: ChatMessageCreate, db: Session = Depends(ge
     async for token in ollama_service.generate_response_stream(
         prompt=prompt,
         model=selected_model,
-        url=ollama_url
+        url=ollama_url,
+        response_style=payload.response_style or conversation.response_style,
+        document_context=bool(context_chunks)
     ):
         response_tokens.append(token)
 
@@ -235,6 +249,9 @@ async def stream_chat_message(payload: ChatMessageCreate, db: Session = Depends(
             subject=payload.subject or "Science",
             class_grade=payload.class_grade or "Class 10",
             response_style=payload.response_style or "detailed",
+            education_level=payload.education_level or "School",
+            branch=payload.branch or "General",
+            semester=payload.semester or "",
             document_id=payload.document_id
         )
         db.add(conversation)
@@ -278,13 +295,16 @@ async def stream_chat_message(payload: ChatMessageCreate, db: Session = Depends(
 
     setting = db.query(StudentSetting).first()
     ollama_url = setting.ollama_url if setting else "http://localhost:11434"
-    selected_model = setting.selected_model if setting else "llama3"
+    selected_model = setting.selected_model if setting else "qwen2.5:3b"
 
     prompt = ollama_service.build_prompt(
         question=payload.message,
         class_grade=payload.class_grade or conversation.class_grade,
         subject=payload.subject or conversation.subject,
         response_style=payload.response_style or conversation.response_style,
+        education_level=payload.education_level or conversation.education_level,
+        branch=payload.branch or conversation.branch,
+        semester=payload.semester or conversation.semester,
         context_chunks=context_chunks,
         chat_history=history
     )
@@ -297,7 +317,9 @@ async def stream_chat_message(payload: ChatMessageCreate, db: Session = Depends(
         async for token in ollama_service.generate_response_stream(
             prompt=prompt,
             model=selected_model,
-            url=ollama_url
+            url=ollama_url,
+            response_style=payload.response_style or conversation.response_style,
+            document_context=bool(context_chunks)
         ):
             full_tokens.append(token)
             yield f"data: {json.dumps({'event': 'token', 'text': token})}\n\n"

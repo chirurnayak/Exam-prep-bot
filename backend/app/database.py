@@ -10,6 +10,53 @@ engine = create_engine(
 SessionLocal = sessionmaker(autocommit=False, autoflush=False, bind=engine)
 Base = declarative_base()
 
+def run_sqlite_migrations():
+    """Add new columns to existing SQLite tables without losing current data."""
+    with engine.begin() as connection:
+        def columns(table):
+            rows = connection.exec_driver_sql(f"PRAGMA table_info({table})").all()
+            return {row[1] for row in rows}
+
+        migrations = {
+            "student_settings": {
+                "education_level": "TEXT DEFAULT 'School'",
+                "university": "TEXT DEFAULT ''",
+                "branch": "TEXT DEFAULT 'General'",
+                "academic_year": "TEXT DEFAULT ''",
+                "semester": "TEXT DEFAULT ''",
+                "subjects": "JSON",
+            },
+            "documents": {
+                "education_level": "TEXT DEFAULT 'School'",
+                "branch": "TEXT DEFAULT 'General'",
+                "semester": "TEXT DEFAULT ''",
+                "document_type": "TEXT DEFAULT 'Notes'",
+                "module": "TEXT DEFAULT ''",
+                "processing_status": "TEXT DEFAULT 'completed'",
+                "metadata_json": "JSON",
+            },
+            "chat_conversations": {
+                "branch": "TEXT DEFAULT 'General'",
+                "semester": "TEXT DEFAULT ''",
+                "education_level": "TEXT DEFAULT 'School'",
+            },
+            "quizzes": {
+                "education_level": "TEXT DEFAULT 'School'",
+                "branch": "TEXT DEFAULT 'General'",
+                "semester": "TEXT DEFAULT ''",
+                "question_type": "TEXT DEFAULT 'mcq'",
+                "source_verified": "INTEGER DEFAULT 0",
+            },
+        }
+
+        for table, table_columns in migrations.items():
+            existing = columns(table)
+            for column, definition in table_columns.items():
+                if column not in existing:
+                    connection.exec_driver_sql(
+                        f"ALTER TABLE {table} ADD COLUMN {column} {definition}"
+                    )
+
 def get_db():
     db = SessionLocal()
     try:

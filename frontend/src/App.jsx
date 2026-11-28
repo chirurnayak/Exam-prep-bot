@@ -8,6 +8,8 @@ import StudyMaterials from './pages/StudyMaterials';
 import QuizGenerator from './pages/QuizGenerator';
 import QuizHistory from './pages/QuizHistory';
 import Settings from './pages/Settings';
+import StudyPlanner from './pages/StudyPlanner';
+import Timetable from './pages/Timetable';
 import { settingsApi } from './api/client';
 
 function AppContent() {
@@ -17,6 +19,9 @@ function AppContent() {
     student_name: 'Student',
     target_class: 'Class 10',
     favorite_subject: 'Science',
+    education_level: 'School',
+    branch: 'General',
+    semester: '',
   });
   const [ollamaStatus, setOllamaStatus] = useState({
     connected: false,
@@ -30,6 +35,12 @@ function AppContent() {
         student_name: res.data.student_name,
         target_class: res.data.target_class,
         favorite_subject: res.data.favorite_subject,
+        education_level: res.data.education_level,
+        university: res.data.university,
+        branch: res.data.branch,
+        academic_year: res.data.academic_year,
+        semester: res.data.semester,
+        subjects: res.data.subjects,
       });
       setOllamaStatus(res.data.ollama_status || { connected: false });
     } catch (err) {
@@ -73,6 +84,10 @@ function AppContent() {
           title: 'System & Profile Settings',
           subtitle: 'Configure local Ollama connection, student grade, and defaults',
         };
+      case '/planner':
+        return { title: 'AI Study Planner', subtitle: 'Personalized exam preparation and adaptive study tasks' };
+      case '/timetable':
+        return { title: 'Weekly Timetable', subtitle: 'Plan, reschedule, and complete study sessions' };
       default:
         return {
           title: 'ExamMate AI',
@@ -133,6 +148,8 @@ function AppContent() {
                 />
               }
             />
+            <Route path="/planner" element={<StudyPlanner studentInfo={studentInfo} />} />
+            <Route path="/timetable" element={<Timetable />} />
           </Routes>
         </main>
       </div>

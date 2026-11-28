@@ -13,11 +13,13 @@ import {
 } from 'lucide-react';
 import { settingsApi } from '../api/client';
 
-const CLASSES = ['Class 6', 'Class 7', 'Class 8', 'Class 9', 'Class 10', 'Class 11', 'Class 12'];
-const SUBJECTS = ['Science', 'Mathematics', 'Social Science', 'English', 'Physics', 'Chemistry', 'Biology', 'General'];
+const CLASSES = ['Class 8', 'Class 9', 'Class 10', 'Class 11', 'Class 12', 'First Year', 'Second Year', 'Third Year', 'Fourth Year'];
+const SUBJECTS = ['Science', 'Mathematics', 'Social Science', 'English', 'Physics', 'Chemistry', 'Biology', 'Data Structures and Algorithms', 'Database Management Systems', 'Operating Systems', 'Computer Networks', 'Artificial Intelligence', 'Machine Learning', 'General'];
 const RESPONSE_STYLES = [
+  { id: 'fast', label: 'Fast Answer' },
   { id: 'simple', label: 'Simple Explanation' },
   { id: 'detailed', label: 'Detailed Explanation' },
+  { id: 'exam-answer', label: 'Exam Answer' },
   { id: '2-mark', label: '2-Mark Answer' },
   { id: '5-mark', label: '5-Mark Answer' },
   { id: '10-mark', label: '10-Mark Answer' },
@@ -30,8 +32,14 @@ export default function Settings({ onUpdateStudentInfo, ollamaStatus, onRefreshS
   const [targetClass, setTargetClass] = useState('Class 10');
   const [favoriteSubject, setFavoriteSubject] = useState('Science');
   const [ollamaUrl, setOllamaUrl] = useState('http://localhost:11434');
-  const [selectedModel, setSelectedModel] = useState('llama3');
+  const [selectedModel, setSelectedModel] = useState('qwen2.5:3b');
   const [defaultStyle, setDefaultStyle] = useState('detailed');
+  const [educationLevel, setEducationLevel] = useState('School');
+  const [university, setUniversity] = useState('');
+  const [branch, setBranch] = useState('General');
+  const [academicYear, setAcademicYear] = useState('');
+  const [semester, setSemester] = useState('');
+  const [subjects, setSubjects] = useState([]);
 
   const [testingOllama, setTestingOllama] = useState(false);
   const [testResult, setTestResult] = useState(null);
@@ -51,8 +59,14 @@ export default function Settings({ onUpdateStudentInfo, ollamaStatus, onRefreshS
       setTargetClass(d.target_class);
       setFavoriteSubject(d.favorite_subject);
       setOllamaUrl(d.ollama_url);
-      setSelectedModel(d.selected_model);
+      setSelectedModel(d.selected_model || 'qwen2.5:3b');
       setDefaultStyle(d.default_response_style);
+      setEducationLevel(d.education_level || 'School');
+      setUniversity(d.university || '');
+      setBranch(d.branch || 'General');
+      setAcademicYear(d.academic_year || '');
+      setSemester(d.semester || '');
+      setSubjects(d.subjects || []);
       if (d.ollama_status?.models) {
         setAvailableModels(d.ollama_status.models);
       }
@@ -96,6 +110,12 @@ export default function Settings({ onUpdateStudentInfo, ollamaStatus, onRefreshS
         ollama_url: ollamaUrl,
         selected_model: selectedModel,
         default_response_style: defaultStyle,
+        education_level: educationLevel,
+        university,
+        branch,
+        academic_year: academicYear,
+        semester,
+        subjects,
       });
       setSaveMessage({ type: 'success', text: 'Settings saved successfully!' });
       if (onUpdateStudentInfo) {
@@ -130,6 +150,13 @@ export default function Settings({ onUpdateStudentInfo, ollamaStatus, onRefreshS
 
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
             <div>
+              <label className="block text-xs font-semibold text-slate-700 mb-1.5">Education Level</label>
+              <select value={educationLevel} onChange={(e) => setEducationLevel(e.target.value)} className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 text-xs">
+                <option>School</option>
+                <option>Engineering</option>
+              </select>
+            </div>
+            <div>
               <label className="block text-xs font-semibold text-slate-700 mb-1.5">
                 Student Name
               </label>
@@ -140,6 +167,35 @@ export default function Settings({ onUpdateStudentInfo, ollamaStatus, onRefreshS
                 className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3.5 py-2 text-xs font-medium text-slate-800 focus:bg-white focus:ring-1 focus:ring-brand-500"
               />
             </div>
+
+            {educationLevel === 'Engineering' && (
+              <div className="grid grid-cols-1 sm:grid-cols-4 gap-4">
+                <div>
+                  <label className="block text-xs font-semibold text-slate-700 mb-1.5">University / Curriculum</label>
+                  <input value={university} onChange={(e) => setUniversity(e.target.value)} placeholder="University" className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3.5 py-2 text-xs" />
+                </div>
+                <div>
+                  <label className="block text-xs font-semibold text-slate-700 mb-1.5">Branch</label>
+                  <select value={branch} onChange={(e) => setBranch(e.target.value)} className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 text-xs">
+                    {['Information Science and Engineering', 'Computer Science and Engineering', 'Artificial Intelligence', 'General'].map((value) => <option key={value}>{value}</option>)}
+                  </select>
+                </div>
+                <div>
+                  <label className="block text-xs font-semibold text-slate-700 mb-1.5">Academic Year</label>
+                  <select value={academicYear} onChange={(e) => setAcademicYear(e.target.value)} className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 text-xs">
+                    <option value="">Select year</option>
+                    {['First Year', 'Second Year', 'Third Year', 'Fourth Year'].map((value) => <option key={value}>{value}</option>)}
+                  </select>
+                </div>
+                <div>
+                  <label className="block text-xs font-semibold text-slate-700 mb-1.5">Semester</label>
+                  <select value={semester} onChange={(e) => setSemester(e.target.value)} className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 text-xs">
+                    <option value="">Select semester</option>
+                    {[1,2,3,4,5,6,7,8].map((value) => <option key={value} value={String(value)}>Semester {value}</option>)}
+                  </select>
+                </div>
+              </div>
+            )}
 
             <div>
               <label className="block text-xs font-semibold text-slate-700 mb-1.5">
@@ -250,7 +306,7 @@ export default function Settings({ onUpdateStudentInfo, ollamaStatus, onRefreshS
                   type="text"
                   value={selectedModel}
                   onChange={(e) => setSelectedModel(e.target.value)}
-                  placeholder="llama3, mistral, phi3..."
+                  placeholder="qwen2.5:3b"
                   className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3.5 py-2 text-xs font-medium text-slate-800 focus:bg-white focus:ring-1 focus:ring-brand-500"
                 />
               )}
@@ -306,10 +362,10 @@ export default function Settings({ onUpdateStudentInfo, ollamaStatus, onRefreshS
               <li>Open your terminal and pull a fast open-source model:</li>
             </ol>
             <div className="bg-slate-900 text-slate-100 p-2.5 rounded-lg font-mono text-[11px] select-all">
-              ollama run llama3
+              ollama run qwen2.5:3b
             </div>
             <p className="text-[11px] text-slate-500">
-              Other recommended student models: <code>ollama run mistral</code> or <code>ollama run phi3</code>
+              Recommended model: <code>qwen2.5:3b</code> (about 2 GB; first startup downloads it).
             </p>
           </div>
         </div>

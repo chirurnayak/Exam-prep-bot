@@ -17,6 +17,7 @@ class QuizService:
         difficulty: str = "Medium",
         question_count: int = 5,
         document_id: Optional[int] = None,
+        question_type: str = "mcq",
         ollama_url: Optional[str] = None,
         model_name: Optional[str] = None
     ) -> List[Dict[str, Any]]:
@@ -31,17 +32,20 @@ class QuizService:
                 context_text = "\n\nUSE THE FOLLOWING EXCERPTS FROM THE STUDENT'S UPLOADED MATERIAL TO CREATE THE QUESTIONS:\n"
                 for c in chunks:
                     context_text += f"- [Page {c.get('page', 1)}]: {c.get('content', '')}\n"
+            else:
+                raise ValueError("The selected PDF does not contain enough extractable content for this topic.")
 
         system_prompt = f"""You are an expert school examination question paper setter for {class_grade} {subject}.
 Create exactly {question_count} high-quality, academic examination quiz questions on the topic: "{topic}".
 Difficulty Level: {difficulty}.
+Question Type: {question_type}. Set question_type to this value for every item. Use an empty options array only for question types without choices.
 {context_text}
 
 OUTPUT ONLY VALID JSON with the exact following schema:
 [
   {{
     "question_text": "Clear, precise academic question string",
-    "question_type": "mcq",
+    "question_type": "{question_type}",
     "options": ["Option A", "Option B", "Option C", "Option D"],
     "correct_answer": "Option A",
     "explanation": "Clear, friendly explanation why Option A is correct and why other choices are incorrect.",
@@ -64,7 +68,9 @@ Do not wrap in markdown quotes if possible, output only pure JSON."""
                             "model": target_model,
                             "prompt": system_prompt,
                             "stream": False,
-                            "format": "json"
+                            "format": "json",
+                            "keep_alive": "10m",
+                            "options": {"num_predict": max(512, question_count * 180)}
                         }
                     )
                     if resp.status_code == 200:
@@ -77,6 +83,12 @@ Do not wrap in markdown quotes if possible, output only pure JSON."""
                             return parsed[:question_count]
             except Exception as e:
                 logger.warning(f"Ollama quiz generation parsing failed: {e}. Using syllabus fallback generator.")
+
+        # Selected PDFs must never fall back to generic curriculum questions.
+        if document_id:
+            raise ValueError(
+                "Unable to generate document-grounded questions. Start Ollama or add more relevant text to the selected PDF."
+            )
 
         # Robust syllabus-based fallback generator
         return QuizService._generate_curriculum_fallback_questions(

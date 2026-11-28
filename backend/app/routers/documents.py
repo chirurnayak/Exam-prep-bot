@@ -13,8 +13,23 @@ from app.services.rag_service import rag_service
 router = APIRouter(prefix="/api/documents", tags=["Study Materials"])
 
 @router.get("/")
-def list_documents(db: Session = Depends(get_db)):
-    docs = db.query(Document).order_by(desc(Document.uploaded_at)).all()
+def list_documents(
+    search: str = None,
+    subject: str = None,
+    branch: str = None,
+    semester: str = None,
+    db: Session = Depends(get_db)
+):
+    query = db.query(Document)
+    if search:
+        query = query.filter(Document.filename.ilike(f"%{search}%"))
+    if subject:
+        query = query.filter(Document.subject == subject)
+    if branch:
+        query = query.filter(Document.branch == branch)
+    if semester:
+        query = query.filter(Document.semester == semester)
+    docs = query.order_by(desc(Document.uploaded_at)).all()
     return [
         {
             "id": d.id,
@@ -24,6 +39,12 @@ def list_documents(db: Session = Depends(get_db)):
             "chunk_count": d.chunk_count,
             "subject": d.subject,
             "class_grade": d.class_grade,
+            "education_level": d.education_level,
+            "branch": d.branch,
+            "semester": d.semester,
+            "document_type": d.document_type,
+            "module": d.module,
+            "processing_status": d.processing_status,
             "uploaded_at": d.uploaded_at
         }
         for d in docs
@@ -45,6 +66,12 @@ def get_document_details(document_id: int, db: Session = Depends(get_db)):
         "chunk_count": doc.chunk_count,
         "subject": doc.subject,
         "class_grade": doc.class_grade,
+        "education_level": doc.education_level,
+        "branch": doc.branch,
+        "semester": doc.semester,
+        "document_type": doc.document_type,
+        "module": doc.module,
+        "processing_status": doc.processing_status,
         "uploaded_at": doc.uploaded_at,
         "chunks_preview": [
             {
@@ -62,6 +89,11 @@ async def upload_document(
     file: UploadFile = File(...),
     subject: str = Form("Science"),
     class_grade: str = Form("Class 10"),
+    education_level: str = Form("School"),
+    branch: str = Form("General"),
+    semester: str = Form(""),
+    document_type: str = Form("Notes"),
+    module: str = Form(""),
     db: Session = Depends(get_db)
 ):
     if not file.filename.lower().endswith(".pdf"):
@@ -100,7 +132,13 @@ async def upload_document(
             page_count=page_count,
             chunk_count=len(chunks_data),
             subject=subject,
-            class_grade=class_grade
+            class_grade=class_grade,
+            education_level=education_level,
+            branch=branch,
+            semester=semester,
+            document_type=document_type,
+            module=module,
+            processing_status="completed" if chunks_data else "needs_review"
         )
         db.add(doc_record)
         db.commit()
@@ -135,6 +173,12 @@ async def upload_document(
             "chunk_count": doc_record.chunk_count,
             "subject": doc_record.subject,
             "class_grade": doc_record.class_grade,
+            "education_level": doc_record.education_level,
+            "branch": doc_record.branch,
+            "semester": doc_record.semester,
+            "document_type": doc_record.document_type,
+            "module": doc_record.module,
+            "processing_status": doc_record.processing_status,
             "message": f"Successfully processed {page_count} pages and created {len(chunks_data)} knowledge chunks."
         }
 

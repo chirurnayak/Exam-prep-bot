@@ -67,11 +67,11 @@
 - **Ollama** (Optional for local LLM inference; download from [ollama.com](https://ollama.com))
 
 ### 2. Start Ollama (Recommended)
-Open a terminal and start your preferred model:
+Install Ollama for Windows from [ollama.com/download](https://ollama.com/download), then open a terminal and download/start the recommended local model:
 ```bash
-ollama run llama3
+ollama run qwen2.5:3b
 ```
-*(Alternatively: `ollama run mistral` or `ollama run phi3`)*
+The first run downloads the model (about 2 GB). Ollama keeps the model loaded between requests to improve response speed.
 
 ### 3. Launch ExamMate AI
 

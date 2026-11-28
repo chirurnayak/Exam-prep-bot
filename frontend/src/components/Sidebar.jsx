@@ -9,7 +9,9 @@ import {
   Settings,
   GraduationCap,
   Sparkles,
-  BookOpen
+  BookOpen,
+  CalendarDays,
+  ClipboardCheck
 } from 'lucide-react';
 
 export default function Sidebar({ mobileOpen, setMobileOpen, studentInfo }) {
@@ -19,6 +21,8 @@ export default function Sidebar({ mobileOpen, setMobileOpen, studentInfo }) {
     { name: 'My Study Materials', path: '/materials', icon: FileText },
     { name: 'Quiz Generator', path: '/quiz-generator', icon: HelpCircle },
     { name: 'Quiz History', path: '/quiz-history', icon: History },
+    { name: 'Study Planner', path: '/planner', icon: ClipboardCheck },
+    { name: 'Timetable', path: '/timetable', icon: CalendarDays },
     { name: 'Settings', path: '/settings', icon: Settings },
   ];
 

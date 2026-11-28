@@ -31,6 +31,12 @@ async def get_settings(db: Session = Depends(get_db)):
         "ollama_url": setting.ollama_url,
         "selected_model": setting.selected_model,
         "default_response_style": setting.default_response_style,
+        "education_level": getattr(setting, "education_level", "School"),
+        "university": getattr(setting, "university", ""),
+        "branch": getattr(setting, "branch", "General"),
+        "academic_year": getattr(setting, "academic_year", ""),
+        "semester": getattr(setting, "semester", ""),
+        "subjects": getattr(setting, "subjects", []) or [],
         "ollama_status": ollama_health
     }
 
@@ -47,6 +53,12 @@ async def update_settings(payload: SettingsBase, db: Session = Depends(get_db)):
     setting.ollama_url = payload.ollama_url.rstrip("/")
     setting.selected_model = payload.selected_model
     setting.default_response_style = payload.default_response_style
+    setting.education_level = payload.education_level
+    setting.university = payload.university
+    setting.branch = payload.branch
+    setting.academic_year = payload.academic_year
+    setting.semester = payload.semester
+    setting.subjects = payload.subjects
 
     db.commit()
     db.refresh(setting)
@@ -61,6 +73,12 @@ async def update_settings(payload: SettingsBase, db: Session = Depends(get_db)):
         "ollama_url": setting.ollama_url,
         "selected_model": setting.selected_model,
         "default_response_style": setting.default_response_style,
+        "education_level": setting.education_level,
+        "university": setting.university,
+        "branch": setting.branch,
+        "academic_year": setting.academic_year,
+        "semester": setting.semester,
+        "subjects": setting.subjects or [],
         "ollama_status": ollama_health,
         "message": "Settings updated successfully."
     }

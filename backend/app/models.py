@@ -11,8 +11,14 @@ class StudentSetting(Base):
     target_class = Column(String(50), default="Class 10")
     favorite_subject = Column(String(50), default="Science")
     ollama_url = Column(String(255), default="http://localhost:11434")
-    selected_model = Column(String(100), default="llama3")
+    selected_model = Column(String(100), default="qwen2.5:3b")
     default_response_style = Column(String(50), default="detailed")
+    education_level = Column(String(50), default="School")
+    university = Column(String(200), default="")
+    branch = Column(String(100), default="General")
+    academic_year = Column(String(50), default="")
+    semester = Column(String(50), default="")
+    subjects = Column(JSON, default=list)
     created_at = Column(DateTime, default=datetime.datetime.utcnow)
     updated_at = Column(DateTime, default=datetime.datetime.utcnow, onupdate=datetime.datetime.utcnow)
 
@@ -27,6 +33,13 @@ class Document(Base):
     chunk_count = Column(Integer, default=0)
     subject = Column(String(100), default="General")
     class_grade = Column(String(50), default="Class 10")
+    education_level = Column(String(50), default="School")
+    branch = Column(String(100), default="General")
+    semester = Column(String(50), default="")
+    document_type = Column(String(50), default="Notes")
+    module = Column(String(100), default="")
+    processing_status = Column(String(30), default="completed")
+    metadata_json = Column(JSON, default=dict)
     uploaded_at = Column(DateTime, default=datetime.datetime.utcnow)
 
     chunks = relationship("DocumentChunk", back_populates="document", cascade="all, delete-orphan")
@@ -52,6 +65,9 @@ class ChatConversation(Base):
     subject = Column(String(100), default="General")
     class_grade = Column(String(50), default="Class 10")
     response_style = Column(String(50), default="detailed")
+    education_level = Column(String(50), default="School")
+    branch = Column(String(100), default="General")
+    semester = Column(String(50), default="")
     created_at = Column(DateTime, default=datetime.datetime.utcnow)
     updated_at = Column(DateTime, default=datetime.datetime.utcnow, onupdate=datetime.datetime.utcnow)
 
@@ -82,6 +98,11 @@ class Quiz(Base):
     difficulty = Column(String(50), default="Medium")
     question_count = Column(Integer, default=5)
     document_id = Column(Integer, ForeignKey("documents.id", ondelete="SET NULL"), nullable=True)
+    education_level = Column(String(50), default="School")
+    branch = Column(String(100), default="General")
+    semester = Column(String(50), default="")
+    question_type = Column(String(50), default="mcq")
+    source_verified = Column(Boolean, default=False)
     created_at = Column(DateTime, default=datetime.datetime.utcnow)
 
     questions = relationship("QuizQuestion", back_populates="quiz", cascade="all, delete-orphan")
@@ -115,3 +136,64 @@ class QuizAttempt(Base):
     completed_at = Column(DateTime, default=datetime.datetime.utcnow)
 
     quiz = relationship("Quiz", back_populates="attempts")
+
+
+class StudyPlan(Base):
+    __tablename__ = "study_plans"
+
+    id = Column(Integer, primary_key=True, index=True)
+    title = Column(String(255), nullable=False)
+    education_level = Column(String(50), default="School")
+    branch = Column(String(100), default="General")
+    semester = Column(String(50), default="")
+    subjects = Column(JSON, default=list)
+    examination_dates = Column(JSON, default=dict)
+    daily_hours = Column(Float, default=2.0)
+    preferred_times = Column(JSON, default=list)
+    preparation_level = Column(String(50), default="Intermediate")
+    difficult_subjects = Column(JSON, default=list)
+    completed_topics = Column(JSON, default=list)
+    remaining_topics = Column(JSON, default=list)
+    target_score = Column(Float, default=75.0)
+    is_active = Column(Boolean, default=True)
+    created_at = Column(DateTime, default=datetime.datetime.utcnow)
+    updated_at = Column(DateTime, default=datetime.datetime.utcnow, onupdate=datetime.datetime.utcnow)
+
+    tasks = relationship("StudyTask", back_populates="plan", cascade="all, delete-orphan")
+
+
+class StudyTask(Base):
+    __tablename__ = "study_tasks"
+
+    id = Column(Integer, primary_key=True, index=True)
+    plan_id = Column(Integer, ForeignKey("study_plans.id", ondelete="CASCADE"), nullable=False)
+    subject = Column(String(100), nullable=False)
+    topic = Column(String(255), nullable=False)
+    task_type = Column(String(50), default="Study")
+    task_date = Column(String(10), nullable=False)
+    start_time = Column(String(5), default="18:00")
+    duration_minutes = Column(Integer, default=60)
+    status = Column(String(30), default="pending")
+    difficulty = Column(String(30), default="Medium")
+    source_document_id = Column(Integer, ForeignKey("documents.id", ondelete="SET NULL"), nullable=True)
+    created_at = Column(DateTime, default=datetime.datetime.utcnow)
+    updated_at = Column(DateTime, default=datetime.datetime.utcnow, onupdate=datetime.datetime.utcnow)
+
+    plan = relationship("StudyPlan", back_populates="tasks")
+
+
+class TimetableSession(Base):
+    __tablename__ = "timetable_sessions"
+
+    id = Column(Integer, primary_key=True, index=True)
+    title = Column(String(255), nullable=False)
+    subject = Column(String(100), nullable=False)
+    session_date = Column(String(10), nullable=False)
+    start_time = Column(String(5), nullable=False)
+    end_time = Column(String(5), nullable=False)
+    session_type = Column(String(50), default="Study")
+    status = Column(String(30), default="pending")
+    color = Column(String(20), default="#3366ff")
+    plan_task_id = Column(Integer, ForeignKey("study_tasks.id", ondelete="SET NULL"), nullable=True)
+    created_at = Column(DateTime, default=datetime.datetime.utcnow)
+    updated_at = Column(DateTime, default=datetime.datetime.utcnow, onupdate=datetime.datetime.utcnow)

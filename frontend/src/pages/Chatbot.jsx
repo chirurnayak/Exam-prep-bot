@@ -21,8 +21,10 @@ import MarkdownRenderer from '../components/MarkdownRenderer';
 import { chatApi, documentsApi } from '../api/client';
 
 const RESPONSE_STYLES = [
+  { id: 'fast', label: 'Fast Answer', desc: 'Concise answer with faster generation' },
   { id: 'simple', label: 'Simple Explanation', desc: 'Easy language & friendly tone' },
   { id: 'detailed', label: 'Detailed Explanation', desc: 'Comprehensive syllabus coverage' },
+  { id: 'exam-answer', label: 'Exam Answer', desc: 'Structured, exam-ready response' },
   { id: '2-mark', label: '2-Mark Answer', desc: 'Exact definition + key point' },
   { id: '5-mark', label: '5-Mark Answer', desc: 'Structured with working & diagram' },
   { id: '10-mark', label: '10-Mark Answer', desc: 'Full long essay answer' },
@@ -30,8 +32,8 @@ const RESPONSE_STYLES = [
   { id: 'examples', label: 'Examples & Analogies', desc: 'Real-world practical examples' },
 ];
 
-const CLASSES = ['Class 6', 'Class 7', 'Class 8', 'Class 9', 'Class 10', 'Class 11', 'Class 12'];
-const SUBJECTS = ['Science', 'Mathematics', 'Social Science', 'English', 'Physics', 'Chemistry', 'Biology', 'General'];
+const CLASSES = ['Class 8', 'Class 9', 'Class 10', 'Class 11', 'Class 12', 'First Year', 'Second Year', 'Third Year', 'Fourth Year'];
+const SUBJECTS = ['Science', 'Mathematics', 'Social Science', 'English', 'Physics', 'Chemistry', 'Biology', 'Data Structures and Algorithms', 'Design and Analysis of Algorithms', 'Database Management Systems', 'Operating Systems', 'Computer Networks', 'Object-Oriented Programming', 'Java Programming', 'Software Engineering', 'Theory of Computation', 'Web Technologies', 'Artificial Intelligence', 'Machine Learning', 'Computer Organization and Architecture', 'Discrete Mathematics', 'Computer Vision', 'Cloud Computing', 'Computer Security', 'General'];
 
 export default function Chatbot({ studentInfo }) {
   const [searchParams, setSearchParams] = useSearchParams();
@@ -126,6 +128,9 @@ export default function Chatbot({ studentInfo }) {
         title: 'New Study Session',
         subject: selectedSubject,
         class_grade: selectedClass,
+        education_level: studentInfo?.education_level || 'School',
+        branch: studentInfo?.branch || 'General',
+        semester: studentInfo?.semester || '',
         response_style: selectedStyle,
         document_id: selectedDocId ? Number(selectedDocId) : null,
       });
@@ -198,6 +203,9 @@ export default function Chatbot({ studentInfo }) {
           document_id: selectedDocId ? Number(selectedDocId) : null,
           subject: selectedSubject,
           class_grade: selectedClass,
+          education_level: studentInfo?.education_level || 'School',
+          branch: studentInfo?.branch || 'General',
+          semester: studentInfo?.semester || '',
           response_style: selectedStyle,
         }),
       });
@@ -276,6 +284,9 @@ export default function Chatbot({ studentInfo }) {
           document_id: selectedDocId ? Number(selectedDocId) : null,
           subject: selectedSubject,
           class_grade: selectedClass,
+          education_level: studentInfo?.education_level || 'School',
+          branch: studentInfo?.branch || 'General',
+          semester: studentInfo?.semester || '',
           response_style: selectedStyle,
         });
         setMessages((prev) => [

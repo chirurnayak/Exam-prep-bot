@@ -8,8 +8,14 @@ class SettingsBase(BaseModel):
     target_class: str = "Class 10"
     favorite_subject: str = "Science"
     ollama_url: str = "http://localhost:11434"
-    selected_model: str = "llama3"
+    selected_model: str = "qwen2.5:3b"
     default_response_style: str = "detailed"
+    education_level: str = "School"
+    university: str = ""
+    branch: str = "General"
+    academic_year: str = ""
+    semester: str = ""
+    subjects: List[str] = Field(default_factory=list)
 
 class SettingsResponse(SettingsBase):
     id: int
@@ -55,6 +61,9 @@ class ChatMessageCreate(BaseModel):
     subject: Optional[str] = "General"
     class_grade: Optional[str] = "Class 10"
     response_style: Optional[str] = "detailed" # simple, detailed, 2-mark, 5-mark, 10-mark, point-wise, examples
+    education_level: Optional[str] = "School"
+    branch: Optional[str] = "General"
+    semester: Optional[str] = ""
 
 class ChatMessageResponse(BaseModel):
     id: int
@@ -91,6 +100,10 @@ class QuizCreateRequest(BaseModel):
     difficulty: str = "Medium" # Easy, Medium, Hard
     question_count: int = 5
     document_id: Optional[int] = None
+    education_level: str = "School"
+    branch: str = "General"
+    semester: str = ""
+    question_type: str = "mcq"
 
 class QuizQuestionResponse(BaseModel):
     id: int

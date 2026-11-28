@@ -40,21 +40,25 @@ def list_quizzes(db: Session = Depends(get_db)):
 async def generate_quiz(payload: QuizCreateRequest, db: Session = Depends(get_db)):
     setting = db.query(StudentSetting).first()
     ollama_url = setting.ollama_url if setting else "http://localhost:11434"
-    selected_model = setting.selected_model if setting else "llama3"
+    selected_model = setting.selected_model if setting else "qwen2.5:3b"
 
     title = payload.title or f"{payload.subject} Quiz: {payload.topic}"
 
     # Generate questions via LLM / RAG / Curriculum generator
-    questions_data = await QuizService.generate_quiz_questions(
-        topic=payload.topic,
-        subject=payload.subject,
-        class_grade=payload.class_grade,
-        difficulty=payload.difficulty,
-        question_count=payload.question_count,
-        document_id=payload.document_id,
-        ollama_url=ollama_url,
-        model_name=selected_model
-    )
+    try:
+        questions_data = await QuizService.generate_quiz_questions(
+            topic=payload.topic,
+            subject=payload.subject,
+            class_grade=payload.class_grade,
+            difficulty=payload.difficulty,
+            question_count=payload.question_count,
+            document_id=payload.document_id,
+            question_type=payload.question_type,
+            ollama_url=ollama_url,
+            model_name=selected_model
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc))
 
     if not questions_data:
         raise HTTPException(status_code=500, detail="Failed to generate questions. Please try another topic.")
@@ -67,7 +71,12 @@ async def generate_quiz(payload: QuizCreateRequest, db: Session = Depends(get_db
         topic=payload.topic,
         difficulty=payload.difficulty,
         question_count=len(questions_data),
-        document_id=payload.document_id
+        document_id=payload.document_id,
+        education_level=payload.education_level,
+        branch=payload.branch,
+        semester=payload.semester,
+        question_type=payload.question_type,
+        source_verified=bool(payload.document_id)
     )
     db.add(quiz)
     db.commit()

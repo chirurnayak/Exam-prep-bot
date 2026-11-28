@@ -18,7 +18,7 @@ import {
 import { quizApi, documentsApi } from '../api/client';
 
 const SUBJECTS = ['Science', 'Mathematics', 'Social Science', 'English', 'Physics', 'Chemistry', 'Biology', 'General'];
-const CLASSES = ['Class 6', 'Class 7', 'Class 8', 'Class 9', 'Class 10', 'Class 11', 'Class 12'];
+const CLASSES = ['Class 8', 'Class 9', 'Class 10', 'Class 11', 'Class 12', 'First Year', 'Second Year', 'Third Year', 'Fourth Year'];
 const DIFFICULTIES = ['Easy', 'Medium', 'Hard'];
 
 export default function QuizGenerator({ studentInfo }) {
@@ -32,6 +32,7 @@ export default function QuizGenerator({ studentInfo }) {
   const [classGrade, setClassGrade] = useState(studentInfo?.target_class || 'Class 10');
   const [difficulty, setDifficulty] = useState('Medium');
   const [questionCount, setQuestionCount] = useState(5);
+  const [questionType, setQuestionType] = useState('mcq');
   const [selectedDocId, setSelectedDocId] = useState(preSelectedDocId || '');
 
   // Active quiz state
@@ -66,6 +67,10 @@ export default function QuizGenerator({ studentInfo }) {
         difficulty,
         question_count: Number(questionCount),
         document_id: selectedDocId ? Number(selectedDocId) : null,
+        question_type: questionType,
+        education_level: studentInfo?.education_level || 'School',
+        branch: studentInfo?.branch || 'General',
+        semester: studentInfo?.semester || '',
       });
       setActiveQuiz(res.data);
     } catch (err) {
@@ -215,7 +220,7 @@ export default function QuizGenerator({ studentInfo }) {
                   Number of Questions
                 </label>
                 <div className="flex items-center gap-3">
-                  {[3, 5, 10].map((num) => (
+                  {[5, 10, 15, 20].map((num) => (
                     <button
                       key={num}
                       type="button"
@@ -232,6 +237,17 @@ export default function QuizGenerator({ studentInfo }) {
                 </div>
               </div>
 
+              <div>
+                <label className="block text-xs font-semibold text-slate-700 mb-1.5">Question Type</label>
+                <select value={questionType} onChange={(e) => setQuestionType(e.target.value)} className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 text-xs">
+                  <option value="mcq">Multiple Choice</option>
+                  <option value="true_false">True / False</option>
+                  <option value="fill_blank">Fill in the blanks</option>
+                  <option value="short_answer">Short answer</option>
+                  <option value="numerical">Numerical</option>
+                  <option value="programming">Programming</option>
+                </select>
+              </div>
               <div>
                 <label className="block text-xs font-semibold text-slate-700 mb-1.5">
                   Optional Grounding Material

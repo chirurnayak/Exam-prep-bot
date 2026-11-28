@@ -28,6 +28,11 @@ export default function StudyMaterials() {
   const [file, setFile] = useState(null);
   const [subject, setSubject] = useState('Science');
   const [classGrade, setClassGrade] = useState('Class 10');
+  const [educationLevel, setEducationLevel] = useState('School');
+  const [branch, setBranch] = useState('General');
+  const [semester, setSemester] = useState('');
+  const [documentType, setDocumentType] = useState('Notes');
+  const [moduleName, setModuleName] = useState('');
   const [uploading, setUploading] = useState(false);
   const [uploadMessage, setUploadMessage] = useState(null);
   const [previewDoc, setPreviewDoc] = useState(null);
@@ -69,6 +74,11 @@ export default function StudyMaterials() {
     formData.append('file', file);
     formData.append('subject', subject);
     formData.append('class_grade', classGrade);
+    formData.append('education_level', educationLevel);
+    formData.append('branch', branch);
+    formData.append('semester', semester);
+    formData.append('document_type', documentType);
+    formData.append('module', moduleName);
 
     try {
       const res = await documentsApi.upload(formData);
@@ -158,6 +168,14 @@ export default function StudyMaterials() {
                 ))}
               </select>
             </div>
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-5 gap-3">
+            <select value={educationLevel} onChange={(e) => setEducationLevel(e.target.value)} className="bg-slate-50 border rounded-xl px-3 py-2 text-xs"><option>School</option><option>Engineering</option></select>
+            <input value={branch} onChange={(e) => setBranch(e.target.value)} className="bg-slate-50 border rounded-xl px-3 py-2 text-xs" placeholder="Branch" />
+            <input value={semester} onChange={(e) => setSemester(e.target.value)} className="bg-slate-50 border rounded-xl px-3 py-2 text-xs" placeholder="Semester" />
+            <select value={documentType} onChange={(e) => setDocumentType(e.target.value)} className="bg-slate-50 border rounded-xl px-3 py-2 text-xs">{['Notes','Textbook','Question Paper','Laboratory Manual','Syllabus'].map((value) => <option key={value}>{value}</option>)}</select>
+            <input value={moduleName} onChange={(e) => setModuleName(e.target.value)} className="bg-slate-50 border rounded-xl px-3 py-2 text-xs" placeholder="Module / Chapter" />
           </div>
 
           {/* Drag & Drop Area */}

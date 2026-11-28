@@ -24,6 +24,7 @@ class RAGService:
     _chroma_client = None
     _collection = None
     _embedding_model = None
+    _query_cache = {}
 
     @classmethod
     def get_instance(cls):
@@ -124,6 +125,10 @@ class RAGService:
         Optionally filters by a specific document_id.
         Has zero-hang SQLite keyword & semantic fallback.
         """
+        cache_key = (query.strip().lower(), document_id, top_k)
+        if cache_key in self._query_cache:
+            return self._query_cache[cache_key]
+
         relevant_chunks = []
 
         # 1. Try vector retrieval via ChromaDB if available
@@ -160,6 +165,7 @@ class RAGService:
                         })
 
                 if relevant_chunks:
+                    self._query_cache[cache_key] = relevant_chunks
                     return relevant_chunks
             except Exception as e:
                 logger.warning(f"ChromaDB query failed or timed out: {e}. Falling back to SQLite knowledge search.")
@@ -202,6 +208,7 @@ class RAGService:
         except Exception as fallback_err:
             logger.error(f"Fallback search error: {fallback_err}")
 
+        self._query_cache[cache_key] = relevant_chunks
         return relevant_chunks
 
     def delete_document_chunks(self, document_id: int):
@@ -211,6 +218,7 @@ class RAGService:
         if self._collection is None:
             self._init_db()
 
+        self._query_cache.clear()
         if self._collection is not None:
             try:
                 self._collection.delete(where={"document_id": int(document_id)})

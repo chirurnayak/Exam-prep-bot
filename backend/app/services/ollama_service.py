@@ -47,10 +47,14 @@ class OllamaService:
         class_grade: str = "Class 10",
         subject: str = "Science",
         response_style: str = "detailed",
+        education_level: str = "School",
+        branch: str = "General",
+        semester: str = "",
         context_chunks: Optional[List[Dict[str, Any]]] = None,
         chat_history: Optional[List[Dict[str, str]]] = None
     ) -> str:
         system_intro = BASE_SYSTEM_PROMPT.format(class_grade=class_grade, subject=subject)
+        academic_context = f"\nAcademic context: {education_level}; branch: {branch}; semester: {semester or 'Not specified'}."
         style_instruction = RESPONSE_STYLE_GUIDES.get(response_style.lower(), RESPONSE_STYLE_GUIDES["detailed"])
 
         rag_section = ""
@@ -62,9 +66,10 @@ class OllamaService:
                 text = chunk.get("content", "").strip()
                 rag_section += f"\n--- Excerpt {i+1} [From: {doc_name}, Page: {page_num}] ---\n{text}\n"
             rag_section += """\n=== INSTRUCTIONS REGARDING EXCERPTS ===
-1. Base your academic answer directly on the above excerpts wherever relevant.
-2. In your response, explicitly reference the source and page number in brackets, e.g.: [Source: {doc_name}, Page {page_num}].
-3. If the excerpts do NOT contain enough information to fully answer the question, clearly state: "Note: The uploaded PDF only partially covers this topic..." and provide the standard syllabus explanation.
+1. Treat the provided excerpts as the only evidence for claims attributed to the selected document.
+2. Cite document name and page number for supported claims.
+3. If the excerpts do not contain enough information, say so plainly. Do not invent PDF content, citations, or unsupported facts.
+4. Only provide additional general explanation if it is clearly labeled as outside the uploaded material.
 """
 
         conversation_context = ""
@@ -75,6 +80,7 @@ class OllamaService:
                 conversation_context += f"{role}: {msg.get('content', '')}\n"
 
         prompt = f"""{system_intro}
+{academic_context}
 
 {style_instruction}
 {rag_section}
@@ -89,7 +95,9 @@ ExamMate AI Tutor Answer:"""
         self,
         prompt: str,
         model: Optional[str] = None,
-        url: Optional[str] = None
+        url: Optional[str] = None,
+        response_style: Optional[str] = None,
+        document_context: bool = False
     ) -> AsyncGenerator[str, None]:
         target_url = (url or self.base_url).rstrip("/")
         model_name = model or self.default_model
@@ -114,13 +122,17 @@ ExamMate AI Tutor Answer:"""
             is_available = False
 
         if is_available:
+            style = (response_style or "detailed").lower()
+            num_predict = 256 if style in {"fast", "simple", "2-mark"} else 512 if style in {"5-mark", "point-wise"} else 1024
             payload = {
                 "model": model_name,
                 "prompt": prompt,
                 "stream": True,
+                "keep_alive": "10m",
                 "options": {
                     "temperature": 0.4,
                     "top_p": 0.9,
+                    "num_predict": num_predict,
                 }
             }
 
@@ -143,6 +155,10 @@ ExamMate AI Tutor Answer:"""
                             return
             except Exception as e:
                 logger.warning(f"Ollama streaming failed: {e}. Falling back to tutor engine.")
+
+        if document_context:
+            yield "I found relevant excerpts in your selected study material, but the local Ollama model is unavailable. I can't produce a reliable document-grounded answer right now. Please start Ollama and try again."
+            return
 
         # Built-in educational tutor fallback if Ollama is offline
         async for chunk in self._fallback_tutor_stream(prompt):

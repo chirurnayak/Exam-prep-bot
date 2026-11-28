@@ -1,11 +1,12 @@
 import os
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
-from app.database import engine, Base
-from app.routers import dashboard, chat, documents, quizzes, settings
+from app.database import engine, Base, run_sqlite_migrations
+from app.routers import dashboard, chat, documents, quizzes, settings, study_planner, timetable
 
 # Create all database tables
 Base.metadata.create_all(bind=engine)
+run_sqlite_migrations()
 
 app = FastAPI(
     title="ExamMate AI Backend",
@@ -31,6 +32,8 @@ app.include_router(chat.router)
 app.include_router(documents.router)
 app.include_router(quizzes.router)
 app.include_router(settings.router)
+app.include_router(study_planner.router)
+app.include_router(timetable.router)
 
 @app.get("/api/health")
 def health_check():
