@@ -33,6 +33,9 @@ class SessionUpdateRequest(BaseModel):
 
 
 def serialize_session(session: TimetableSession):
+    task = session.plan_task
+    plan = task.plan if task else None
+    document = task.source_document if task else None
     return {
         "id": session.id,
         "title": session.title,
@@ -44,6 +47,16 @@ def serialize_session(session: TimetableSession):
         "status": session.status,
         "color": session.color,
         "plan_task_id": session.plan_task_id,
+        "plan_id": plan.id if plan else None,
+        "education_level": plan.education_level if plan else None,
+        "class_grade": plan.class_grade if plan else None,
+        "university": plan.university if plan else None,
+        "scheme": plan.scheme if plan else None,
+        "branch": plan.branch if plan else None,
+        "academic_year": plan.academic_year if plan else None,
+        "semester": plan.semester if plan else None,
+        "document_id": document.id if document else None,
+        "document_name": document.filename if document else None,
         "created_at": session.created_at,
         "updated_at": session.updated_at,
     }

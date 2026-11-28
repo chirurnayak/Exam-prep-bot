@@ -48,14 +48,27 @@ class OllamaService:
         subject: str = "Science",
         response_style: str = "detailed",
         education_level: str = "School",
+        university: str = "",
+        scheme: str = "",
         branch: str = "General",
+        academic_year: str = "",
         semester: str = "",
         context_chunks: Optional[List[Dict[str, Any]]] = None,
         chat_history: Optional[List[Dict[str, str]]] = None
     ) -> str:
         system_intro = BASE_SYSTEM_PROMPT.format(class_grade=class_grade, subject=subject)
-        academic_context = f"\nAcademic context: {education_level}; branch: {branch}; semester: {semester or 'Not specified'}."
+        academic_context = (
+            f"\nAcademic context: {education_level}; university/curriculum: {university or 'Not specified'}; "
+            f"scheme: {scheme or 'Not specified'}; branch: {branch}; "
+            f"academic year: {academic_year or 'Not specified'}; semester: {semester or 'Not specified'}."
+        )
         style_instruction = RESPONSE_STYLE_GUIDES.get(response_style.lower(), RESPONSE_STYLE_GUIDES["detailed"])
+        curriculum_guard = ""
+        if education_level == "Engineering" and not context_chunks:
+            curriculum_guard = """
+VTU curriculum safety: No verified VTU syllabus or selected study-material excerpts are available in this request.
+Do not invent VTU course names, codes, scheme details, module topics, or exam patterns. If asked for VTU-specific facts, say the verified information is unavailable. You may explain a general academic concept only if you clearly label it as general and not verified against VTU.
+"""
 
         rag_section = ""
         if context_chunks and len(context_chunks) > 0:
@@ -83,6 +96,7 @@ class OllamaService:
 {academic_context}
 
 {style_instruction}
+{curriculum_guard}
 {rag_section}
 {conversation_context}
 

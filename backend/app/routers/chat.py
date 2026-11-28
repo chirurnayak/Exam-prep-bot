@@ -5,10 +5,11 @@ from fastapi.responses import StreamingResponse
 from sqlalchemy.orm import Session
 from sqlalchemy import desc
 from app.database import get_db
-from app.models import ChatConversation, ChatMessage, Document, StudentSetting
+from app.models import ChatConversation, ChatMessage, StudentSetting
 from app.schemas import ChatMessageCreate
 from app.services.ollama_service import ollama_service
 from app.services.rag_service import rag_service
+from app.services.curriculum_service import get_scoped_document
 from app.services.tutor_prompts import SUGGESTED_QUESTIONS_BY_SUBJECT
 
 router = APIRouter(prefix="/api/chat", tags=["Chatbot"])
@@ -26,6 +27,12 @@ def list_conversations(db: Session = Depends(get_db)):
             "document_name": c.document.filename if c.document else None,
             "subject": c.subject,
             "class_grade": c.class_grade,
+            "education_level": c.education_level,
+            "university": c.university,
+            "scheme": c.scheme,
+            "branch": c.branch,
+            "academic_year": c.academic_year,
+            "semester": c.semester,
             "response_style": c.response_style,
             "message_count": msg_count,
             "created_at": c.created_at,
@@ -41,7 +48,10 @@ def create_conversation(
     response_style: str = "detailed",
     document_id: int = None,
     education_level: str = "School",
+    university: str = "",
+    scheme: str = "",
     branch: str = "General",
+    academic_year: str = "",
     semester: str = "",
     db: Session = Depends(get_db)
 ):
@@ -51,7 +61,10 @@ def create_conversation(
         class_grade=class_grade,
         response_style=response_style,
         education_level=education_level,
+        university=university,
+        scheme=scheme,
         branch=branch,
+        academic_year=academic_year,
         semester=semester,
         document_id=document_id
     )
@@ -80,6 +93,12 @@ def get_conversation(conversation_id: int, db: Session = Depends(get_db)):
         "document_name": conv.document.filename if conv.document else None,
         "subject": conv.subject,
         "class_grade": conv.class_grade,
+        "education_level": conv.education_level,
+        "university": conv.university,
+        "scheme": conv.scheme,
+        "branch": conv.branch,
+        "academic_year": conv.academic_year,
+        "semester": conv.semester,
         "response_style": conv.response_style,
         "created_at": conv.created_at,
         "updated_at": conv.updated_at,
@@ -136,7 +155,10 @@ async def send_chat_message(payload: ChatMessageCreate, db: Session = Depends(ge
             class_grade=payload.class_grade or "Class 10",
             response_style=payload.response_style or "detailed",
             education_level=payload.education_level or "School",
+            university=payload.university or "",
+            scheme=payload.scheme or "",
             branch=payload.branch or "General",
+            academic_year=payload.academic_year or "",
             semester=payload.semester or "",
             document_id=payload.document_id
         )
@@ -159,6 +181,17 @@ async def send_chat_message(payload: ChatMessageCreate, db: Session = Depends(ge
     context_chunks = []
     sources = []
     if doc_id:
+        get_scoped_document(
+            db, doc_id,
+            education_level=payload.education_level or conversation.education_level,
+            class_grade=payload.class_grade or conversation.class_grade,
+            university=payload.university or conversation.university,
+            scheme=payload.scheme or conversation.scheme,
+            branch=payload.branch or conversation.branch,
+            academic_year=payload.academic_year or conversation.academic_year,
+            semester=payload.semester or conversation.semester,
+            subject=payload.subject or conversation.subject,
+        )
         chunks = rag_service.query_relevant_chunks(payload.message, document_id=doc_id, top_k=4)
         for c in chunks:
             context_chunks.append(c)
@@ -190,7 +223,10 @@ async def send_chat_message(payload: ChatMessageCreate, db: Session = Depends(ge
         subject=payload.subject or conversation.subject,
         response_style=payload.response_style or conversation.response_style,
         education_level=payload.education_level or conversation.education_level,
+        university=payload.university or conversation.university,
+        scheme=payload.scheme or conversation.scheme,
         branch=payload.branch or conversation.branch,
+        academic_year=payload.academic_year or conversation.academic_year,
         semester=payload.semester or conversation.semester,
         context_chunks=context_chunks,
         chat_history=history
@@ -250,7 +286,10 @@ async def stream_chat_message(payload: ChatMessageCreate, db: Session = Depends(
             class_grade=payload.class_grade or "Class 10",
             response_style=payload.response_style or "detailed",
             education_level=payload.education_level or "School",
+            university=payload.university or "",
+            scheme=payload.scheme or "",
             branch=payload.branch or "General",
+            academic_year=payload.academic_year or "",
             semester=payload.semester or "",
             document_id=payload.document_id
         )
@@ -275,6 +314,17 @@ async def stream_chat_message(payload: ChatMessageCreate, db: Session = Depends(
     context_chunks = []
     sources = []
     if doc_id:
+        get_scoped_document(
+            db, doc_id,
+            education_level=payload.education_level or conversation.education_level,
+            class_grade=payload.class_grade or conversation.class_grade,
+            university=payload.university or conversation.university,
+            scheme=payload.scheme or conversation.scheme,
+            branch=payload.branch or conversation.branch,
+            academic_year=payload.academic_year or conversation.academic_year,
+            semester=payload.semester or conversation.semester,
+            subject=payload.subject or conversation.subject,
+        )
         chunks = rag_service.query_relevant_chunks(payload.message, document_id=doc_id, top_k=4)
         for c in chunks:
             context_chunks.append(c)
@@ -303,7 +353,10 @@ async def stream_chat_message(payload: ChatMessageCreate, db: Session = Depends(
         subject=payload.subject or conversation.subject,
         response_style=payload.response_style or conversation.response_style,
         education_level=payload.education_level or conversation.education_level,
+        university=payload.university or conversation.university,
+        scheme=payload.scheme or conversation.scheme,
         branch=payload.branch or conversation.branch,
+        academic_year=payload.academic_year or conversation.academic_year,
         semester=payload.semester or conversation.semester,
         context_chunks=context_chunks,
         chat_history=history

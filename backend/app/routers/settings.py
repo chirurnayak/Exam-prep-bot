@@ -1,4 +1,4 @@
-from fastapi import APIRouter, Depends, Query
+from fastapi import APIRouter, Depends, Query, HTTPException
 from sqlalchemy.orm import Session
 from pydantic import BaseModel
 from typing import Optional
@@ -33,6 +33,7 @@ async def get_settings(db: Session = Depends(get_db)):
         "default_response_style": setting.default_response_style,
         "education_level": getattr(setting, "education_level", "School"),
         "university": getattr(setting, "university", ""),
+        "scheme": getattr(setting, "scheme", ""),
         "branch": getattr(setting, "branch", "General"),
         "academic_year": getattr(setting, "academic_year", ""),
         "semester": getattr(setting, "semester", ""),
@@ -42,23 +43,33 @@ async def get_settings(db: Session = Depends(get_db)):
 
 @router.post("/")
 async def update_settings(payload: SettingsBase, db: Session = Depends(get_db)):
+    if payload.education_level not in {"School", "Engineering"}:
+        raise HTTPException(status_code=422, detail="Education level must be School or Engineering.")
+    if payload.education_level == "Engineering" and payload.university.strip().upper() != "VTU":
+        raise HTTPException(status_code=422, detail="Only the VTU engineering curriculum is currently supported.")
+    if payload.education_level == "Engineering" and not all(
+        value.strip() for value in (payload.scheme, payload.branch, payload.academic_year, payload.semester, payload.favorite_subject)
+    ):
+        raise HTTPException(status_code=422, detail="VTU profile requires a verified scheme, branch, year, semester, and subject.")
+
     setting = db.query(StudentSetting).first()
     if not setting:
         setting = StudentSetting()
         db.add(setting)
 
     setting.student_name = payload.student_name
-    setting.target_class = payload.target_class
+    setting.target_class = payload.academic_year if payload.education_level == "Engineering" else payload.target_class
     setting.favorite_subject = payload.favorite_subject
     setting.ollama_url = payload.ollama_url.rstrip("/")
     setting.selected_model = payload.selected_model
     setting.default_response_style = payload.default_response_style
     setting.education_level = payload.education_level
-    setting.university = payload.university
-    setting.branch = payload.branch
-    setting.academic_year = payload.academic_year
-    setting.semester = payload.semester
-    setting.subjects = payload.subjects
+    setting.university = payload.university if payload.education_level == "Engineering" else ""
+    setting.scheme = payload.scheme if payload.education_level == "Engineering" else ""
+    setting.branch = payload.branch if payload.education_level == "Engineering" else "General"
+    setting.academic_year = payload.academic_year if payload.education_level == "Engineering" else ""
+    setting.semester = payload.semester if payload.education_level == "Engineering" else ""
+    setting.subjects = payload.subjects if payload.education_level == "Engineering" else []
 
     db.commit()
     db.refresh(setting)
@@ -75,6 +86,7 @@ async def update_settings(payload: SettingsBase, db: Session = Depends(get_db)):
         "default_response_style": setting.default_response_style,
         "education_level": setting.education_level,
         "university": setting.university,
+        "scheme": setting.scheme,
         "branch": setting.branch,
         "academic_year": setting.academic_year,
         "semester": setting.semester,

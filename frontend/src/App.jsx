@@ -20,8 +20,12 @@ function AppContent() {
     target_class: 'Class 10',
     favorite_subject: 'Science',
     education_level: 'School',
+    university: '',
+    scheme: '',
     branch: 'General',
+    academic_year: '',
     semester: '',
+    subjects: [],
   });
   const [ollamaStatus, setOllamaStatus] = useState({
     connected: false,
@@ -37,6 +41,7 @@ function AppContent() {
         favorite_subject: res.data.favorite_subject,
         education_level: res.data.education_level,
         university: res.data.university,
+        scheme: res.data.scheme,
         branch: res.data.branch,
         academic_year: res.data.academic_year,
         semester: res.data.semester,
@@ -132,7 +137,7 @@ function AppContent() {
               path="/chat"
               element={<Chatbot studentInfo={studentInfo} />}
             />
-            <Route path="/materials" element={<StudyMaterials />} />
+            <Route path="/materials" element={<StudyMaterials studentInfo={studentInfo} />} />
             <Route
               path="/quiz-generator"
               element={<QuizGenerator studentInfo={studentInfo} />}

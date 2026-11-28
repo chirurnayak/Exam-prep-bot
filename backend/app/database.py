@@ -21,6 +21,7 @@ def run_sqlite_migrations():
             "student_settings": {
                 "education_level": "TEXT DEFAULT 'School'",
                 "university": "TEXT DEFAULT ''",
+                "scheme": "TEXT DEFAULT ''",
                 "branch": "TEXT DEFAULT 'General'",
                 "academic_year": "TEXT DEFAULT ''",
                 "semester": "TEXT DEFAULT ''",
@@ -28,7 +29,10 @@ def run_sqlite_migrations():
             },
             "documents": {
                 "education_level": "TEXT DEFAULT 'School'",
+                "university": "TEXT DEFAULT ''",
+                "scheme": "TEXT DEFAULT ''",
                 "branch": "TEXT DEFAULT 'General'",
+                "academic_year": "TEXT DEFAULT ''",
                 "semester": "TEXT DEFAULT ''",
                 "document_type": "TEXT DEFAULT 'Notes'",
                 "module": "TEXT DEFAULT ''",
@@ -39,13 +43,29 @@ def run_sqlite_migrations():
                 "branch": "TEXT DEFAULT 'General'",
                 "semester": "TEXT DEFAULT ''",
                 "education_level": "TEXT DEFAULT 'School'",
+                "university": "TEXT DEFAULT ''",
+                "scheme": "TEXT DEFAULT ''",
+                "academic_year": "TEXT DEFAULT ''",
             },
             "quizzes": {
                 "education_level": "TEXT DEFAULT 'School'",
+                "university": "TEXT DEFAULT ''",
+                "scheme": "TEXT DEFAULT ''",
                 "branch": "TEXT DEFAULT 'General'",
+                "academic_year": "TEXT DEFAULT ''",
                 "semester": "TEXT DEFAULT ''",
                 "question_type": "TEXT DEFAULT 'mcq'",
                 "source_verified": "INTEGER DEFAULT 0",
+            },
+            "study_plans": {
+                "class_grade": "TEXT DEFAULT 'Class 10'",
+                "university": "TEXT DEFAULT ''",
+                "scheme": "TEXT DEFAULT ''",
+                "academic_year": "TEXT DEFAULT ''",
+                "document_id": "INTEGER",
+            },
+            "study_tasks": {
+                "source_document_id": "INTEGER",
             },
         }
 

@@ -17,8 +17,7 @@ import {
 } from 'lucide-react';
 import { quizApi, documentsApi } from '../api/client';
 
-const SUBJECTS = ['Science', 'Mathematics', 'Social Science', 'English', 'Physics', 'Chemistry', 'Biology', 'General'];
-const CLASSES = ['Class 8', 'Class 9', 'Class 10', 'Class 11', 'Class 12', 'First Year', 'Second Year', 'Third Year', 'Fourth Year'];
+const NCERT_SUBJECTS = ['Mathematics', 'Science', 'English', 'Social Science', 'Physics', 'Chemistry', 'Biology', 'Accountancy', 'Business Studies', 'Economics', 'History', 'Geography', 'Political Science', 'Computer Science', 'Informatics Practices'];
 const DIFFICULTIES = ['Easy', 'Medium', 'Hard'];
 
 export default function QuizGenerator({ studentInfo }) {
@@ -28,7 +27,7 @@ export default function QuizGenerator({ studentInfo }) {
 
   const [documents, setDocuments] = useState([]);
   const [topic, setTopic] = useState('');
-  const [subject, setSubject] = useState(studentInfo?.favorite_subject || 'Science');
+  const [subject, setSubject] = useState(studentInfo?.favorite_subject || '');
   const [classGrade, setClassGrade] = useState(studentInfo?.target_class || 'Class 10');
   const [difficulty, setDifficulty] = useState('Medium');
   const [questionCount, setQuestionCount] = useState(5);
@@ -42,6 +41,28 @@ export default function QuizGenerator({ studentInfo }) {
   const [userAnswers, setUserAnswers] = useState({});
   const [submitting, setSubmitting] = useState(false);
   const [quizResult, setQuizResult] = useState(null);
+  const isEngineering = studentInfo?.education_level === 'Engineering';
+  const scopedDocuments = documents.filter((document) => {
+    if (document.education_level !== studentInfo?.education_level) return false;
+    if (!isEngineering) return document.class_grade === classGrade;
+    return document.university === studentInfo?.university
+      && document.scheme === studentInfo?.scheme
+      && document.branch === studentInfo?.branch
+      && document.academic_year === studentInfo?.academic_year
+      && document.semester === studentInfo?.semester;
+  });
+  const availableSubjects = isEngineering
+    ? [...new Set([...(studentInfo?.subjects || []), ...scopedDocuments.map((document) => document.subject)])].filter(Boolean)
+    : NCERT_SUBJECTS;
+
+  useEffect(() => {
+    if (availableSubjects.length && !availableSubjects.includes(subject)) setSubject(availableSubjects[0]);
+    if (!availableSubjects.length) setSubject('');
+  }, [availableSubjects.join('|')]);
+
+  useEffect(() => {
+    if (!isEngineering) setClassGrade(studentInfo?.target_class || 'Class 10');
+  }, [isEngineering, studentInfo?.target_class]);
 
   useEffect(() => {
     documentsApi.list().then((res) => setDocuments(res.data)).catch(console.error);
@@ -51,6 +72,10 @@ export default function QuizGenerator({ studentInfo }) {
     e.preventDefault();
     if (!topic.trim()) {
       alert('Please enter a topic for the quiz.');
+      return;
+    }
+    if (isEngineering && !scopedDocuments.some((document) => String(document.id) === selectedDocId && document.subject === subject)) {
+      alert('Select VTU material matching the selected subject and curriculum scope.');
       return;
     }
 
@@ -63,13 +88,16 @@ export default function QuizGenerator({ studentInfo }) {
       const res = await quizApi.generate({
         topic: topic.trim(),
         subject,
-        class_grade: classGrade,
+        class_grade: isEngineering ? studentInfo.academic_year : classGrade,
         difficulty,
         question_count: Number(questionCount),
         document_id: selectedDocId ? Number(selectedDocId) : null,
         question_type: questionType,
         education_level: studentInfo?.education_level || 'School',
+        university: studentInfo?.university || '',
+        scheme: studentInfo?.scheme || '',
         branch: studentInfo?.branch || 'General',
+        academic_year: studentInfo?.academic_year || '',
         semester: studentInfo?.semester || '',
       });
       setActiveQuiz(res.data);
@@ -170,33 +198,39 @@ export default function QuizGenerator({ studentInfo }) {
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
               <div>
                 <label className="block text-xs font-semibold text-slate-700 mb-1.5">
-                  Subject
+                  {isEngineering ? 'VTU Subject (from verified syllabus/material)' : 'NCERT Subject'}
                 </label>
                 <select
                   value={subject}
                   onChange={(e) => setSubject(e.target.value)}
+                  disabled={isEngineering && availableSubjects.length === 0}
                   className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 text-xs font-medium text-slate-700 focus:bg-white focus:ring-1 focus:ring-brand-500"
                 >
-                  {SUBJECTS.map((s) => (
+                  {availableSubjects.length === 0 && <option value="">Upload / configure VTU subject</option>}
+                  {availableSubjects.map((s) => (
                     <option key={s} value={s}>{s}</option>
                   ))}
                 </select>
               </div>
 
-              <div>
+              {!isEngineering && <div>
                 <label className="block text-xs font-semibold text-slate-700 mb-1.5">
-                  Class / Grade
+                  NCERT Class
                 </label>
                 <select
                   value={classGrade}
                   onChange={(e) => setClassGrade(e.target.value)}
                   className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 text-xs font-medium text-slate-700 focus:bg-white focus:ring-1 focus:ring-brand-500"
                 >
-                  {CLASSES.map((c) => (
+                  {['Class 6', 'Class 7', 'Class 8', 'Class 9', 'Class 10', 'Class 11', 'Class 12'].map((c) => (
                     <option key={c} value={c}>{c}</option>
                   ))}
                 </select>
-              </div>
+              </div>}
+
+              {isEngineering && <div className="sm:col-span-2 p-3 rounded-xl bg-indigo-50 border border-indigo-100 text-xs text-indigo-900">
+                VTU · {studentInfo?.scheme || 'Scheme unset'} · {studentInfo?.branch} · {studentInfo?.academic_year} · Semester {studentInfo?.semester}
+              </div>}
 
               <div>
                 <label className="block text-xs font-semibold text-slate-700 mb-1.5">
@@ -250,15 +284,15 @@ export default function QuizGenerator({ studentInfo }) {
               </div>
               <div>
                 <label className="block text-xs font-semibold text-slate-700 mb-1.5">
-                  Optional Grounding Material
+                  {isEngineering ? 'Required VTU syllabus / subject material' : 'Optional NCERT Grounding Material'}
                 </label>
                 <select
                   value={selectedDocId}
                   onChange={(e) => setSelectedDocId(e.target.value)}
                   className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 text-xs font-medium text-slate-700 focus:bg-white focus:ring-1 focus:ring-brand-500 truncate"
                 >
-                  <option value="">Standard Board Curriculum</option>
-                  {documents.map((d) => (
+                  <option value="">{isEngineering ? 'Select VTU material' : 'NCERT curriculum (no selected PDF)'}</option>
+                  {scopedDocuments.filter((document) => !isEngineering || document.subject === subject).map((d) => (
                     <option key={d.id} value={d.id}>
                       📄 {d.filename} ({d.subject})
                     </option>
@@ -270,7 +304,7 @@ export default function QuizGenerator({ studentInfo }) {
             <div className="pt-2 flex justify-end">
               <button
                 type="submit"
-                disabled={generating || !topic.trim()}
+                disabled={generating || !topic.trim() || (isEngineering && (!subject || !scopedDocuments.some((document) => String(document.id) === selectedDocId && document.subject === subject)))}
                 className="px-6 py-2.5 rounded-xl bg-gradient-to-r from-brand-600 to-purpleBrand-600 hover:opacity-95 disabled:opacity-40 text-white font-semibold text-xs shadow-md shadow-brand-500/20 transition-all flex items-center gap-2"
               >
                 {generating ? (

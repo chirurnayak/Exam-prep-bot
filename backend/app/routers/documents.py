@@ -18,6 +18,10 @@ def list_documents(
     subject: str = None,
     branch: str = None,
     semester: str = None,
+    education_level: str = None,
+    university: str = None,
+    scheme: str = None,
+    academic_year: str = None,
     db: Session = Depends(get_db)
 ):
     query = db.query(Document)
@@ -29,6 +33,14 @@ def list_documents(
         query = query.filter(Document.branch == branch)
     if semester:
         query = query.filter(Document.semester == semester)
+    if education_level:
+        query = query.filter(Document.education_level == education_level)
+    if university:
+        query = query.filter(Document.university == university)
+    if scheme:
+        query = query.filter(Document.scheme == scheme)
+    if academic_year:
+        query = query.filter(Document.academic_year == academic_year)
     docs = query.order_by(desc(Document.uploaded_at)).all()
     return [
         {
@@ -40,7 +52,10 @@ def list_documents(
             "subject": d.subject,
             "class_grade": d.class_grade,
             "education_level": d.education_level,
+            "university": d.university,
+            "scheme": d.scheme,
             "branch": d.branch,
+            "academic_year": d.academic_year,
             "semester": d.semester,
             "document_type": d.document_type,
             "module": d.module,
@@ -49,6 +64,37 @@ def list_documents(
         }
         for d in docs
     ]
+
+@router.get("/subjects")
+def list_document_subjects(
+    education_level: str,
+    university: str = None,
+    scheme: str = None,
+    branch: str = None,
+    academic_year: str = None,
+    semester: str = None,
+    db: Session = Depends(get_db)
+):
+    query = db.query(Document).filter(Document.education_level == education_level)
+    for field, value in (
+        (Document.university, university),
+        (Document.scheme, scheme),
+        (Document.branch, branch),
+        (Document.academic_year, academic_year),
+        (Document.semester, semester),
+    ):
+        if value:
+            query = query.filter(field == value)
+    documents = query.order_by(Document.subject.asc(), Document.uploaded_at.desc()).all()
+    subjects = {}
+    for document in documents:
+        if document.subject and document.subject not in subjects:
+            subjects[document.subject] = {
+                "subject": document.subject,
+                "document_id": document.id,
+                "filename": document.filename,
+            }
+    return list(subjects.values())
 
 @router.get("/{document_id}")
 def get_document_details(document_id: int, db: Session = Depends(get_db)):
@@ -67,7 +113,10 @@ def get_document_details(document_id: int, db: Session = Depends(get_db)):
         "subject": doc.subject,
         "class_grade": doc.class_grade,
         "education_level": doc.education_level,
+        "university": doc.university,
+        "scheme": doc.scheme,
         "branch": doc.branch,
+        "academic_year": doc.academic_year,
         "semester": doc.semester,
         "document_type": doc.document_type,
         "module": doc.module,
@@ -90,12 +139,32 @@ async def upload_document(
     subject: str = Form("Science"),
     class_grade: str = Form("Class 10"),
     education_level: str = Form("School"),
+    university: str = Form(""),
+    scheme: str = Form(""),
     branch: str = Form("General"),
+    academic_year: str = Form(""),
     semester: str = Form(""),
     document_type: str = Form("Notes"),
     module: str = Form(""),
     db: Session = Depends(get_db)
 ):
+    if education_level not in {"School", "Engineering"}:
+        raise HTTPException(status_code=422, detail="Education level must be School or Engineering.")
+    if education_level == "Engineering":
+        if university.strip().upper() != "VTU":
+            raise HTTPException(status_code=422, detail="Engineering materials must use the VTU curriculum.")
+        if not all(value.strip() for value in (scheme, branch, academic_year, semester, subject)):
+            raise HTTPException(status_code=422, detail="VTU uploads require scheme, branch, year, semester, and subject from the official syllabus.")
+        class_grade = academic_year
+    else:
+        university = ""
+        scheme = ""
+        branch = "General"
+        academic_year = ""
+        semester = ""
+        if class_grade not in {f"Class {grade}" for grade in range(6, 13)}:
+            raise HTTPException(status_code=422, detail="School materials must use an NCERT class from 6 to 12.")
+
     if not file.filename.lower().endswith(".pdf"):
         raise HTTPException(status_code=400, detail="Only PDF files are supported.")
 
@@ -134,7 +203,10 @@ async def upload_document(
             subject=subject,
             class_grade=class_grade,
             education_level=education_level,
+            university=university,
+            scheme=scheme,
             branch=branch,
+            academic_year=academic_year,
             semester=semester,
             document_type=document_type,
             module=module,
@@ -174,7 +246,10 @@ async def upload_document(
             "subject": doc_record.subject,
             "class_grade": doc_record.class_grade,
             "education_level": doc_record.education_level,
+            "university": doc_record.university,
+            "scheme": doc_record.scheme,
             "branch": doc_record.branch,
+            "academic_year": doc_record.academic_year,
             "semester": doc_record.semester,
             "document_type": doc_record.document_type,
             "module": doc_record.module,

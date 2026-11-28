@@ -70,7 +70,7 @@ export default function Timetable() {
                   <div key={session.id} className="p-3 rounded-xl border-l-4 bg-slate-50" style={{ borderLeftColor: session.color }}>
                     <div className="flex items-start gap-2">
                       <button onClick={() => updateStatus(session)} className={session.status === 'completed' ? 'text-emerald-600' : 'text-slate-300'}>{session.status === 'completed' ? <CheckCircle2 className="w-5 h-5" /> : <Circle className="w-5 h-5" />}</button>
-                      <div className="flex-1 min-w-0"><p className="text-xs font-semibold truncate">{session.title}</p><p className="text-[11px] text-slate-500">{session.start_time}–{session.end_time} • {session.subject}</p></div>
+                      <div className="flex-1 min-w-0"><p className="text-xs font-semibold truncate">{session.title}</p><p className="text-[11px] text-slate-500">{session.start_time}–{session.end_time} • {session.subject}</p>{session.education_level === 'Engineering' && <p className="text-[10px] text-indigo-700 mt-1">VTU · {session.scheme} · {session.branch} · Year {session.academic_year} · Semester {session.semester}{session.document_name ? ` · ${session.document_name}` : ''}</p>}{session.education_level === 'School' && session.class_grade && <p className="text-[10px] text-emerald-700 mt-1">NCERT · {session.class_grade}{session.document_name ? ` · ${session.document_name}` : ''}</p>}</div>
                       <button onClick={() => remove(session.id)} className="text-rose-500"><Trash2 className="w-4 h-4" /></button>
                     </div>
                   </div>

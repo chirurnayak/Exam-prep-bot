@@ -32,8 +32,9 @@ const RESPONSE_STYLES = [
   { id: 'examples', label: 'Examples & Analogies', desc: 'Real-world practical examples' },
 ];
 
-const CLASSES = ['Class 8', 'Class 9', 'Class 10', 'Class 11', 'Class 12', 'First Year', 'Second Year', 'Third Year', 'Fourth Year'];
-const SUBJECTS = ['Science', 'Mathematics', 'Social Science', 'English', 'Physics', 'Chemistry', 'Biology', 'Data Structures and Algorithms', 'Design and Analysis of Algorithms', 'Database Management Systems', 'Operating Systems', 'Computer Networks', 'Object-Oriented Programming', 'Java Programming', 'Software Engineering', 'Theory of Computation', 'Web Technologies', 'Artificial Intelligence', 'Machine Learning', 'Computer Organization and Architecture', 'Discrete Mathematics', 'Computer Vision', 'Cloud Computing', 'Computer Security', 'General'];
+const SCHOOL_CLASSES = ['Class 6', 'Class 7', 'Class 8', 'Class 9', 'Class 10', 'Class 11', 'Class 12'];
+const ENGINEERING_YEARS = ['First Year', 'Second Year', 'Third Year', 'Fourth Year'];
+const NCERT_SUBJECTS = ['Mathematics', 'Science', 'English', 'Social Science', 'Physics', 'Chemistry', 'Biology', 'Accountancy', 'Business Studies', 'Economics', 'History', 'Geography', 'Political Science', 'Computer Science', 'Informatics Practices'];
 
 export default function Chatbot({ studentInfo }) {
   const [searchParams, setSearchParams] = useSearchParams();
@@ -48,12 +49,50 @@ export default function Chatbot({ studentInfo }) {
 
   // Tutor controls
   const [selectedClass, setSelectedClass] = useState(studentInfo?.target_class || 'Class 10');
-  const [selectedSubject, setSelectedSubject] = useState(studentInfo?.favorite_subject || 'Science');
+  const [selectedSubject, setSelectedSubject] = useState(studentInfo?.favorite_subject || '');
+  const [selectedEducationLevel, setSelectedEducationLevel] = useState(studentInfo?.education_level || 'School');
+  const [selectedUniversity, setSelectedUniversity] = useState(studentInfo?.university || '');
+  const [selectedScheme, setSelectedScheme] = useState(studentInfo?.scheme || '');
+  const [selectedBranch, setSelectedBranch] = useState(studentInfo?.branch || 'General');
+  const [selectedAcademicYear, setSelectedAcademicYear] = useState(studentInfo?.academic_year || '');
+  const [selectedSemester, setSelectedSemester] = useState(studentInfo?.semester || '');
   const [selectedStyle, setSelectedStyle] = useState('detailed');
   const [selectedDocId, setSelectedDocId] = useState('');
   const [suggestedQuestions, setSuggestedQuestions] = useState([]);
   const [copiedMsgId, setCopiedMsgId] = useState(null);
   const [sourceModal, setSourceModal] = useState(null);
+  const isEngineering = selectedEducationLevel === 'Engineering';
+  const scopedDocuments = documents.filter((document) => {
+    if (document.education_level !== selectedEducationLevel) return false;
+    if (!isEngineering) return document.class_grade === selectedClass;
+    return document.university === selectedUniversity
+      && document.scheme === selectedScheme
+      && document.branch === selectedBranch
+      && document.academic_year === selectedAcademicYear
+      && document.semester === selectedSemester;
+  });
+  const availableSubjects = isEngineering
+    ? [...new Set([...(studentInfo?.subjects || []), ...scopedDocuments.map((document) => document.subject)])].filter(Boolean)
+    : NCERT_SUBJECTS;
+
+  useEffect(() => {
+    setSelectedEducationLevel(studentInfo?.education_level || 'School');
+    setSelectedUniversity(studentInfo?.university || '');
+    setSelectedScheme(studentInfo?.scheme || '');
+    setSelectedBranch(studentInfo?.branch || 'General');
+    setSelectedAcademicYear(studentInfo?.academic_year || '');
+    setSelectedSemester(studentInfo?.semester || '');
+    setSelectedClass(studentInfo?.education_level === 'Engineering' ? studentInfo?.academic_year || '' : studentInfo?.target_class || 'Class 10');
+    setSelectedSubject(studentInfo?.favorite_subject || '');
+  }, [studentInfo]);
+
+  useEffect(() => {
+    if (availableSubjects.length && !availableSubjects.includes(selectedSubject)) {
+      setSelectedSubject(availableSubjects[0]);
+    } else if (!availableSubjects.length) {
+      setSelectedSubject('');
+    }
+  }, [availableSubjects.join('|')]);
 
   const messagesEndRef = useRef(null);
   const textareaRef = useRef(null);
@@ -87,6 +126,12 @@ export default function Chatbot({ studentInfo }) {
           setMessages(res.data.messages || []);
           setSelectedSubject(res.data.subject || 'Science');
           setSelectedClass(res.data.class_grade || 'Class 10');
+          setSelectedEducationLevel(res.data.education_level || 'School');
+          setSelectedUniversity(res.data.university || '');
+          setSelectedScheme(res.data.scheme || '');
+          setSelectedBranch(res.data.branch || 'General');
+          setSelectedAcademicYear(res.data.academic_year || '');
+          setSelectedSemester(res.data.semester || '');
           setSelectedStyle(res.data.response_style || 'detailed');
           if (res.data.document_id) {
             setSelectedDocId(String(res.data.document_id));
@@ -128,9 +173,12 @@ export default function Chatbot({ studentInfo }) {
         title: 'New Study Session',
         subject: selectedSubject,
         class_grade: selectedClass,
-        education_level: studentInfo?.education_level || 'School',
-        branch: studentInfo?.branch || 'General',
-        semester: studentInfo?.semester || '',
+        education_level: selectedEducationLevel,
+        university: selectedUniversity,
+        scheme: selectedScheme,
+        branch: selectedBranch,
+        academic_year: selectedAcademicYear,
+        semester: selectedSemester,
         response_style: selectedStyle,
         document_id: selectedDocId ? Number(selectedDocId) : null,
       });
@@ -203,9 +251,12 @@ export default function Chatbot({ studentInfo }) {
           document_id: selectedDocId ? Number(selectedDocId) : null,
           subject: selectedSubject,
           class_grade: selectedClass,
-          education_level: studentInfo?.education_level || 'School',
-          branch: studentInfo?.branch || 'General',
-          semester: studentInfo?.semester || '',
+          education_level: selectedEducationLevel,
+          university: selectedUniversity,
+          scheme: selectedScheme,
+          branch: selectedBranch,
+          academic_year: selectedAcademicYear,
+          semester: selectedSemester,
           response_style: selectedStyle,
         }),
       });
@@ -284,9 +335,12 @@ export default function Chatbot({ studentInfo }) {
           document_id: selectedDocId ? Number(selectedDocId) : null,
           subject: selectedSubject,
           class_grade: selectedClass,
-          education_level: studentInfo?.education_level || 'School',
-          branch: studentInfo?.branch || 'General',
-          semester: studentInfo?.semester || '',
+          education_level: selectedEducationLevel,
+          university: selectedUniversity,
+          scheme: selectedScheme,
+          branch: selectedBranch,
+          academic_year: selectedAcademicYear,
+          semester: selectedSemester,
           response_style: selectedStyle,
         });
         setMessages((prev) => [
@@ -388,21 +442,36 @@ export default function Chatbot({ studentInfo }) {
             {/* Class Selector */}
             <select
               value={selectedClass}
-              onChange={(e) => setSelectedClass(e.target.value)}
+              onChange={(e) => {
+                setSelectedClass(e.target.value);
+                if (isEngineering) {
+                  setSelectedAcademicYear(e.target.value);
+                  setSelectedSemester('');
+                  setSelectedDocId('');
+                }
+              }}
               className="bg-white border border-slate-200 rounded-lg px-2.5 py-1.5 font-medium text-slate-700 shadow-xs focus:ring-1 focus:ring-brand-500"
             >
-              {CLASSES.map((c) => (
+              {(isEngineering ? ENGINEERING_YEARS : SCHOOL_CLASSES).map((c) => (
                 <option key={c} value={c}>{c}</option>
               ))}
             </select>
+
+            {isEngineering && (
+              <span className="text-[11px] text-indigo-800 bg-indigo-50 border border-indigo-100 rounded-lg px-2.5 py-1.5">
+                VTU · {selectedScheme || 'Scheme unset'} · {selectedBranch} · Sem {selectedSemester || 'unset'}
+              </span>
+            )}
 
             {/* Subject Selector */}
             <select
               value={selectedSubject}
               onChange={(e) => setSelectedSubject(e.target.value)}
+              disabled={isEngineering && availableSubjects.length === 0}
               className="bg-white border border-slate-200 rounded-lg px-2.5 py-1.5 font-medium text-slate-700 shadow-xs focus:ring-1 focus:ring-brand-500"
             >
-              {SUBJECTS.map((s) => (
+              {availableSubjects.length === 0 && <option value="">Upload / configure verified subject</option>}
+              {availableSubjects.map((s) => (
                 <option key={s} value={s}>{s}</option>
               ))}
             </select>
@@ -413,14 +482,17 @@ export default function Chatbot({ studentInfo }) {
               onChange={(e) => setSelectedDocId(e.target.value)}
               className="bg-white border border-slate-200 rounded-lg px-2.5 py-1.5 font-medium text-slate-700 shadow-xs focus:ring-1 focus:ring-brand-500 max-w-[180px] truncate"
             >
-              <option value="">📚 All Study Materials</option>
-              {documents.map((d) => (
+              <option value="">{isEngineering ? 'Select VTU material for syllabus grounding' : 'No specific study material'}</option>
+              {scopedDocuments.map((d) => (
                 <option key={d.id} value={d.id}>
                   📄 {d.filename}
                 </option>
               ))}
             </select>
           </div>
+          {isEngineering && scopedDocuments.length === 0 && (
+            <p className="w-full text-[11px] text-amber-700">No uploaded materials match this VTU scheme, branch, year, and semester. VTU-specific syllabus facts will be marked unavailable.</p>
+          )}
 
           {/* Response Style Selector */}
           <div className="flex items-center gap-1.5">

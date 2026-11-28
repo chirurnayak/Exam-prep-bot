@@ -13,7 +13,7 @@ import {
 } from 'lucide-react';
 import { settingsApi } from '../api/client';
 
-const CLASSES = ['Class 8', 'Class 9', 'Class 10', 'Class 11', 'Class 12', 'First Year', 'Second Year', 'Third Year', 'Fourth Year'];
+const CLASSES = ['Class 6', 'Class 7', 'Class 8', 'Class 9', 'Class 10', 'Class 11', 'Class 12'];
 const SUBJECTS = ['Science', 'Mathematics', 'Social Science', 'English', 'Physics', 'Chemistry', 'Biology', 'Data Structures and Algorithms', 'Database Management Systems', 'Operating Systems', 'Computer Networks', 'Artificial Intelligence', 'Machine Learning', 'General'];
 const RESPONSE_STYLES = [
   { id: 'fast', label: 'Fast Answer' },
@@ -36,10 +36,12 @@ export default function Settings({ onUpdateStudentInfo, ollamaStatus, onRefreshS
   const [defaultStyle, setDefaultStyle] = useState('detailed');
   const [educationLevel, setEducationLevel] = useState('School');
   const [university, setUniversity] = useState('');
+  const [scheme, setScheme] = useState('');
   const [branch, setBranch] = useState('General');
   const [academicYear, setAcademicYear] = useState('');
   const [semester, setSemester] = useState('');
   const [subjects, setSubjects] = useState([]);
+  const [subjectsText, setSubjectsText] = useState('');
 
   const [testingOllama, setTestingOllama] = useState(false);
   const [testResult, setTestResult] = useState(null);
@@ -63,10 +65,12 @@ export default function Settings({ onUpdateStudentInfo, ollamaStatus, onRefreshS
       setDefaultStyle(d.default_response_style);
       setEducationLevel(d.education_level || 'School');
       setUniversity(d.university || '');
-      setBranch(d.branch || 'General');
+      setScheme(d.scheme || '');
+      setBranch(d.branch === 'General' && d.education_level === 'Engineering' ? 'Information Science and Engineering' : d.branch || 'General');
       setAcademicYear(d.academic_year || '');
       setSemester(d.semester || '');
       setSubjects(d.subjects || []);
+      setSubjectsText((d.subjects || []).join(', '));
       if (d.ollama_status?.models) {
         setAvailableModels(d.ollama_status.models);
       }
@@ -105,17 +109,20 @@ export default function Settings({ onUpdateStudentInfo, ollamaStatus, onRefreshS
     try {
       const res = await settingsApi.update({
         student_name: studentName,
-        target_class: targetClass,
         favorite_subject: favoriteSubject,
         ollama_url: ollamaUrl,
         selected_model: selectedModel,
         default_response_style: defaultStyle,
         education_level: educationLevel,
-        university,
+        university: educationLevel === 'Engineering' ? 'VTU' : '',
+        scheme,
         branch,
-        academic_year: academicYear,
+        academic_year: educationLevel === 'Engineering' ? academicYear : '',
         semester,
-        subjects,
+        subjects: educationLevel === 'Engineering'
+          ? subjectsText.split(',').map((item) => item.trim()).filter(Boolean)
+          : subjects,
+        target_class: educationLevel === 'Engineering' ? academicYear : targetClass,
       });
       setSaveMessage({ type: 'success', text: 'Settings saved successfully!' });
       if (onUpdateStudentInfo) {
@@ -151,7 +158,25 @@ export default function Settings({ onUpdateStudentInfo, ollamaStatus, onRefreshS
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
             <div>
               <label className="block text-xs font-semibold text-slate-700 mb-1.5">Education Level</label>
-              <select value={educationLevel} onChange={(e) => setEducationLevel(e.target.value)} className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 text-xs">
+              <select value={educationLevel} onChange={(e) => {
+                const level = e.target.value;
+                setEducationLevel(level);
+                if (level === 'Engineering') {
+                  setUniversity('VTU');
+                  setBranch('Information Science and Engineering');
+                  setAcademicYear('First Year');
+                  setTargetClass('First Year');
+                  setFavoriteSubject('');
+                } else {
+                  setUniversity('');
+                  setScheme('');
+                  setBranch('General');
+                  setAcademicYear('');
+                  setSemester('');
+                  setTargetClass('Class 10');
+                  setFavoriteSubject('Science');
+                }
+              }} className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 text-xs">
                 <option>School</option>
                 <option>Engineering</option>
               </select>
@@ -168,38 +193,9 @@ export default function Settings({ onUpdateStudentInfo, ollamaStatus, onRefreshS
               />
             </div>
 
-            {educationLevel === 'Engineering' && (
-              <div className="grid grid-cols-1 sm:grid-cols-4 gap-4">
-                <div>
-                  <label className="block text-xs font-semibold text-slate-700 mb-1.5">University / Curriculum</label>
-                  <input value={university} onChange={(e) => setUniversity(e.target.value)} placeholder="University" className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3.5 py-2 text-xs" />
-                </div>
-                <div>
-                  <label className="block text-xs font-semibold text-slate-700 mb-1.5">Branch</label>
-                  <select value={branch} onChange={(e) => setBranch(e.target.value)} className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 text-xs">
-                    {['Information Science and Engineering', 'Computer Science and Engineering', 'Artificial Intelligence', 'General'].map((value) => <option key={value}>{value}</option>)}
-                  </select>
-                </div>
-                <div>
-                  <label className="block text-xs font-semibold text-slate-700 mb-1.5">Academic Year</label>
-                  <select value={academicYear} onChange={(e) => setAcademicYear(e.target.value)} className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 text-xs">
-                    <option value="">Select year</option>
-                    {['First Year', 'Second Year', 'Third Year', 'Fourth Year'].map((value) => <option key={value}>{value}</option>)}
-                  </select>
-                </div>
-                <div>
-                  <label className="block text-xs font-semibold text-slate-700 mb-1.5">Semester</label>
-                  <select value={semester} onChange={(e) => setSemester(e.target.value)} className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 text-xs">
-                    <option value="">Select semester</option>
-                    {[1,2,3,4,5,6,7,8].map((value) => <option key={value} value={String(value)}>Semester {value}</option>)}
-                  </select>
-                </div>
-              </div>
-            )}
-
-            <div>
+            {educationLevel === 'School' && <div>
               <label className="block text-xs font-semibold text-slate-700 mb-1.5">
-                Current Class / Grade
+                NCERT Class
               </label>
               <select
                 value={targetClass}
@@ -210,13 +206,51 @@ export default function Settings({ onUpdateStudentInfo, ollamaStatus, onRefreshS
                   <option key={c} value={c}>{c}</option>
                 ))}
               </select>
-            </div>
+            </div>}
+
+            {educationLevel === 'Engineering' && <>
+              <div>
+                <label className="block text-xs font-semibold text-slate-700 mb-1.5">University / Curriculum</label>
+                <select value="VTU" onChange={() => setUniversity('VTU')} className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 text-xs"><option value="VTU">Visvesvaraya Technological University (VTU)</option></select>
+              </div>
+              <div>
+                <label className="block text-xs font-semibold text-slate-700 mb-1.5">VTU Scheme (from official syllabus)</label>
+                <input required value={scheme} onChange={(e) => setScheme(e.target.value)} placeholder="Enter scheme exactly as shown in VTU syllabus" className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3.5 py-2 text-xs" />
+              </div>
+              <div>
+                <label className="block text-xs font-semibold text-slate-700 mb-1.5">Branch</label>
+                <input required value={branch} onChange={(e) => setBranch(e.target.value)} placeholder="ISE or another verified VTU branch" className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3.5 py-2 text-xs" />
+              </div>
+              <div>
+                <label className="block text-xs font-semibold text-slate-700 mb-1.5">Engineering Year</label>
+                <select required value={academicYear} onChange={(e) => {
+                  setAcademicYear(e.target.value);
+                  setTargetClass(e.target.value);
+                  const yearSemesters = { 'First Year': ['1', '2'], 'Second Year': ['3', '4'], 'Third Year': ['5', '6'], 'Fourth Year': ['7', '8'] };
+                  if (!yearSemesters[e.target.value]?.includes(semester)) setSemester('');
+                }} className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 text-xs">
+                  <option value="">Select year</option>
+                  {['First Year', 'Second Year', 'Third Year', 'Fourth Year'].map((value) => <option key={value}>{value}</option>)}
+                </select>
+              </div>
+              <div>
+                <label className="block text-xs font-semibold text-slate-700 mb-1.5">Semester</label>
+                <select required value={semester} onChange={(e) => setSemester(e.target.value)} className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 text-xs">
+                  <option value="">Select semester</option>
+                  {({ 'First Year': ['1', '2'], 'Second Year': ['3', '4'], 'Third Year': ['5', '6'], 'Fourth Year': ['7', '8'] }[academicYear] || []).map((value) => <option key={value} value={value}>Semester {value}</option>)}
+                </select>
+              </div>
+              <div className="sm:col-span-2">
+                <label className="block text-xs font-semibold text-slate-700 mb-1.5">Subjects from your verified VTU syllabus</label>
+                <input value={subjectsText} onChange={(e) => setSubjectsText(e.target.value)} placeholder="Enter exact subject names, separated by commas" className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3.5 py-2 text-xs" />
+              </div>
+            </>}
 
             <div>
               <label className="block text-xs font-semibold text-slate-700 mb-1.5">
-                Primary Subject
+                {educationLevel === 'Engineering' ? 'Primary VTU Subject' : 'Primary NCERT Subject'}
               </label>
-              <select
+              {educationLevel === 'School' ? <select
                 value={favoriteSubject}
                 onChange={(e) => setFavoriteSubject(e.target.value)}
                 className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 text-xs font-medium text-slate-800 focus:bg-white focus:ring-1 focus:ring-brand-500"
@@ -224,7 +258,10 @@ export default function Settings({ onUpdateStudentInfo, ollamaStatus, onRefreshS
                 {SUBJECTS.map((s) => (
                   <option key={s} value={s}>{s}</option>
                 ))}
-              </select>
+              </select> : <select required value={favoriteSubject} onChange={(e) => setFavoriteSubject(e.target.value)} className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 text-xs">
+                <option value="">Select an entered subject</option>
+                {subjectsText.split(',').map((item) => item.trim()).filter(Boolean).map((value) => <option key={value}>{value}</option>)}
+              </select>}
             </div>
           </div>
 

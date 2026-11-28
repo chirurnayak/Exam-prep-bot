@@ -15,6 +15,7 @@ class StudentSetting(Base):
     default_response_style = Column(String(50), default="detailed")
     education_level = Column(String(50), default="School")
     university = Column(String(200), default="")
+    scheme = Column(String(100), default="")
     branch = Column(String(100), default="General")
     academic_year = Column(String(50), default="")
     semester = Column(String(50), default="")
@@ -34,7 +35,10 @@ class Document(Base):
     subject = Column(String(100), default="General")
     class_grade = Column(String(50), default="Class 10")
     education_level = Column(String(50), default="School")
+    university = Column(String(200), default="")
+    scheme = Column(String(100), default="")
     branch = Column(String(100), default="General")
+    academic_year = Column(String(50), default="")
     semester = Column(String(50), default="")
     document_type = Column(String(50), default="Notes")
     module = Column(String(100), default="")
@@ -66,7 +70,10 @@ class ChatConversation(Base):
     class_grade = Column(String(50), default="Class 10")
     response_style = Column(String(50), default="detailed")
     education_level = Column(String(50), default="School")
+    university = Column(String(200), default="")
+    scheme = Column(String(100), default="")
     branch = Column(String(100), default="General")
+    academic_year = Column(String(50), default="")
     semester = Column(String(50), default="")
     created_at = Column(DateTime, default=datetime.datetime.utcnow)
     updated_at = Column(DateTime, default=datetime.datetime.utcnow, onupdate=datetime.datetime.utcnow)
@@ -99,7 +106,10 @@ class Quiz(Base):
     question_count = Column(Integer, default=5)
     document_id = Column(Integer, ForeignKey("documents.id", ondelete="SET NULL"), nullable=True)
     education_level = Column(String(50), default="School")
+    university = Column(String(200), default="")
+    scheme = Column(String(100), default="")
     branch = Column(String(100), default="General")
+    academic_year = Column(String(50), default="")
     semester = Column(String(50), default="")
     question_type = Column(String(50), default="mcq")
     source_verified = Column(Boolean, default=False)
@@ -144,8 +154,13 @@ class StudyPlan(Base):
     id = Column(Integer, primary_key=True, index=True)
     title = Column(String(255), nullable=False)
     education_level = Column(String(50), default="School")
+    class_grade = Column(String(50), default="Class 10")
+    university = Column(String(200), default="")
+    scheme = Column(String(100), default="")
     branch = Column(String(100), default="General")
+    academic_year = Column(String(50), default="")
     semester = Column(String(50), default="")
+    document_id = Column(Integer, ForeignKey("documents.id", ondelete="SET NULL"), nullable=True)
     subjects = Column(JSON, default=list)
     examination_dates = Column(JSON, default=dict)
     daily_hours = Column(Float, default=2.0)
@@ -160,6 +175,7 @@ class StudyPlan(Base):
     updated_at = Column(DateTime, default=datetime.datetime.utcnow, onupdate=datetime.datetime.utcnow)
 
     tasks = relationship("StudyTask", back_populates="plan", cascade="all, delete-orphan")
+    document = relationship("Document")
 
 
 class StudyTask(Base):
@@ -180,6 +196,7 @@ class StudyTask(Base):
     updated_at = Column(DateTime, default=datetime.datetime.utcnow, onupdate=datetime.datetime.utcnow)
 
     plan = relationship("StudyPlan", back_populates="tasks")
+    source_document = relationship("Document")
 
 
 class TimetableSession(Base):
@@ -197,3 +214,5 @@ class TimetableSession(Base):
     plan_task_id = Column(Integer, ForeignKey("study_tasks.id", ondelete="SET NULL"), nullable=True)
     created_at = Column(DateTime, default=datetime.datetime.utcnow)
     updated_at = Column(DateTime, default=datetime.datetime.utcnow, onupdate=datetime.datetime.utcnow)
+
+    plan_task = relationship("StudyTask")

@@ -18,6 +18,12 @@ class QuizService:
         question_count: int = 5,
         document_id: Optional[int] = None,
         question_type: str = "mcq",
+        education_level: str = "School",
+        university: str = "",
+        scheme: str = "",
+        branch: str = "General",
+        academic_year: str = "",
+        semester: str = "",
         ollama_url: Optional[str] = None,
         model_name: Optional[str] = None
     ) -> List[Dict[str, Any]]:
@@ -25,6 +31,14 @@ class QuizService:
         Generates structured quiz questions using Ollama with RAG context if document_id is provided,
         with intelligent curriculum fallback if LLM is unavailable.
         """
+        if education_level == "Engineering":
+            if university.strip().upper() != "VTU":
+                raise ValueError("Only VTU engineering quizzes are supported.")
+            if not all(value.strip() for value in (scheme, branch, academic_year, semester, subject)):
+                raise ValueError("Select the VTU scheme, branch, year, semester, and subject from verified profile/material data.")
+            if not document_id:
+                raise ValueError("Upload and select a verified VTU syllabus or subject material before generating an engineering quiz.")
+
         context_text = ""
         if document_id:
             chunks = rag_service.query_relevant_chunks(topic, document_id=document_id, top_k=5)
@@ -35,11 +49,18 @@ class QuizService:
             else:
                 raise ValueError("The selected PDF does not contain enough extractable content for this topic.")
 
-        system_prompt = f"""You are an expert school examination question paper setter for {class_grade} {subject}.
+        academic_context = (
+            f"Curriculum: {education_level}; university: {university or 'NCERT'}; scheme: {scheme or 'NCERT'}; "
+            f"branch: {branch}; academic year: {academic_year or class_grade}; semester: {semester or 'Not applicable'}."
+        )
+        system_prompt = f"""You are an expert academic examination question setter for {class_grade} {subject}.
 Create exactly {question_count} high-quality, academic examination quiz questions on the topic: "{topic}".
 Difficulty Level: {difficulty}.
 Question Type: {question_type}. Set question_type to this value for every item. Use an empty options array only for question types without choices.
+{academic_context}
 {context_text}
+
+When study material excerpts are provided, derive every question and answer only from them. Do not invent course codes, scheme topics, or syllabus details. If the excerpts cannot support the requested question count/topic, return an empty JSON array.
 
 OUTPUT ONLY VALID JSON with the exact following schema:
 [

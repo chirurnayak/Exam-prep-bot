@@ -16,21 +16,24 @@ import {
 } from 'lucide-react';
 import { documentsApi } from '../api/client';
 
-const SUBJECTS = ['Science', 'Mathematics', 'Social Science', 'English', 'Physics', 'Chemistry', 'Biology', 'General'];
+const SUBJECTS = ['Mathematics', 'Science', 'English', 'Social Science', 'Physics', 'Chemistry', 'Biology', 'Accountancy', 'Business Studies', 'Economics', 'History', 'Geography', 'Political Science', 'Computer Science', 'Informatics Practices'];
 const CLASSES = ['Class 6', 'Class 7', 'Class 8', 'Class 9', 'Class 10', 'Class 11', 'Class 12'];
 
-export default function StudyMaterials() {
+export default function StudyMaterials({ studentInfo }) {
   const navigate = useNavigate();
   const [documents, setDocuments] = useState([]);
   const [loading, setLoading] = useState(true);
 
   // Upload state
   const [file, setFile] = useState(null);
-  const [subject, setSubject] = useState('Science');
-  const [classGrade, setClassGrade] = useState('Class 10');
+  const [subject, setSubject] = useState(studentInfo?.favorite_subject || 'Science');
+  const [classGrade, setClassGrade] = useState(studentInfo?.target_class || 'Class 10');
   const [educationLevel, setEducationLevel] = useState('School');
-  const [branch, setBranch] = useState('General');
-  const [semester, setSemester] = useState('');
+  const [branch, setBranch] = useState(studentInfo?.branch || 'General');
+  const [semester, setSemester] = useState(studentInfo?.semester || '');
+  const [university, setUniversity] = useState(studentInfo?.university || '');
+  const [scheme, setScheme] = useState(studentInfo?.scheme || '');
+  const [academicYear, setAcademicYear] = useState(studentInfo?.academic_year || '');
   const [documentType, setDocumentType] = useState('Notes');
   const [moduleName, setModuleName] = useState('');
   const [uploading, setUploading] = useState(false);
@@ -40,6 +43,17 @@ export default function StudyMaterials() {
   useEffect(() => {
     fetchDocuments();
   }, []);
+
+  useEffect(() => {
+    setEducationLevel(studentInfo?.education_level || 'School');
+    setUniversity(studentInfo?.university || '');
+    setScheme(studentInfo?.scheme || '');
+    setBranch(studentInfo?.branch || 'General');
+    setAcademicYear(studentInfo?.academic_year || '');
+    setSemester(studentInfo?.semester || '');
+    setClassGrade(studentInfo?.target_class || 'Class 10');
+    setSubject(studentInfo?.favorite_subject || '');
+  }, [studentInfo]);
 
   const fetchDocuments = async () => {
     try {
@@ -73,10 +87,13 @@ export default function StudyMaterials() {
     const formData = new FormData();
     formData.append('file', file);
     formData.append('subject', subject);
-    formData.append('class_grade', classGrade);
+    formData.append('class_grade', educationLevel === 'Engineering' ? academicYear : classGrade);
     formData.append('education_level', educationLevel);
-    formData.append('branch', branch);
-    formData.append('semester', semester);
+    formData.append('university', university);
+    formData.append('scheme', scheme);
+    formData.append('branch', educationLevel === 'Engineering' ? branch : 'General');
+    formData.append('academic_year', educationLevel === 'Engineering' ? academicYear : '');
+    formData.append('semester', educationLevel === 'Engineering' ? semester : '');
     formData.append('document_type', documentType);
     formData.append('module', moduleName);
 
@@ -141,39 +158,30 @@ export default function StudyMaterials() {
         <form onSubmit={handleUpload} className="space-y-4">
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
             <div>
-              <label className="block text-xs font-semibold text-slate-700 mb-1.5">
-                Subject
-              </label>
-              <select
-                value={subject}
-                onChange={(e) => setSubject(e.target.value)}
-                className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 text-xs font-medium text-slate-700 focus:bg-white focus:ring-1 focus:ring-brand-500"
-              >
-                {SUBJECTS.map((s) => (
-                  <option key={s} value={s}>{s}</option>
-                ))}
-              </select>
+              <label className="block text-xs font-semibold text-slate-700 mb-1.5">{educationLevel === 'Engineering' ? 'VTU Subject (exact syllabus name)' : 'NCERT Subject'}</label>
+              {educationLevel === 'Engineering' ? (
+                <input required value={subject} onChange={(e) => setSubject(e.target.value)} placeholder="Enter exact subject name from official VTU syllabus" className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 text-xs" />
+              ) : (
+                <select value={subject} onChange={(e) => setSubject(e.target.value)} className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 text-xs font-medium text-slate-700">
+                  {SUBJECTS.map((value) => <option key={value}>{value}</option>)}
+                </select>
+              )}
             </div>
-            <div>
-              <label className="block text-xs font-semibold text-slate-700 mb-1.5">
-                Class / Grade
-              </label>
-              <select
-                value={classGrade}
-                onChange={(e) => setClassGrade(e.target.value)}
-                className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 text-xs font-medium text-slate-700 focus:bg-white focus:ring-1 focus:ring-brand-500"
-              >
-                {CLASSES.map((c) => (
-                  <option key={c} value={c}>{c}</option>
-                ))}
+            {educationLevel === 'School' ? <div>
+              <label className="block text-xs font-semibold text-slate-700 mb-1.5">NCERT Class</label>
+              <select value={classGrade} onChange={(e) => setClassGrade(e.target.value)} className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 text-xs font-medium text-slate-700">
+                {CLASSES.map((value) => <option key={value}>{value}</option>)}
               </select>
-            </div>
+            </div> : <div className="p-3 bg-indigo-50 border border-indigo-100 rounded-xl text-xs text-indigo-900">
+              <strong>VTU scope:</strong> {scheme || 'Scheme not set'} · {branch} · {academicYear || 'Year not set'} · Semester {semester || 'not set'}
+            </div>}
           </div>
 
-          <div className="grid grid-cols-1 sm:grid-cols-5 gap-3">
-            <select value={educationLevel} onChange={(e) => setEducationLevel(e.target.value)} className="bg-slate-50 border rounded-xl px-3 py-2 text-xs"><option>School</option><option>Engineering</option></select>
-            <input value={branch} onChange={(e) => setBranch(e.target.value)} className="bg-slate-50 border rounded-xl px-3 py-2 text-xs" placeholder="Branch" />
-            <input value={semester} onChange={(e) => setSemester(e.target.value)} className="bg-slate-50 border rounded-xl px-3 py-2 text-xs" placeholder="Semester" />
+          {educationLevel === 'Engineering' && (
+            <p className="text-[11px] text-slate-500">Subjects are entered from your verified VTU syllabus; ExamMate does not bundle or guess scheme-specific courses or codes.</p>
+          )}
+
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
             <select value={documentType} onChange={(e) => setDocumentType(e.target.value)} className="bg-slate-50 border rounded-xl px-3 py-2 text-xs">{['Notes','Textbook','Question Paper','Laboratory Manual','Syllabus'].map((value) => <option key={value}>{value}</option>)}</select>
             <input value={moduleName} onChange={(e) => setModuleName(e.target.value)} className="bg-slate-50 border rounded-xl px-3 py-2 text-xs" placeholder="Module / Chapter" />
           </div>

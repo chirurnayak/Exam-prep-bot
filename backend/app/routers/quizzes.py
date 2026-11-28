@@ -5,6 +5,7 @@ from app.database import get_db
 from app.models import Quiz, QuizQuestion, QuizAttempt, StudentSetting, Document
 from app.schemas import QuizCreateRequest, QuizSubmitRequest
 from app.services.quiz_service import QuizService
+from app.services.curriculum_service import get_scoped_document
 
 router = APIRouter(prefix="/api/quizzes", tags=["Quiz"])
 
@@ -25,6 +26,12 @@ def list_quizzes(db: Session = Depends(get_db)):
             "title": q.title,
             "subject": q.subject,
             "class_grade": q.class_grade,
+            "education_level": q.education_level,
+            "university": q.university,
+            "scheme": q.scheme,
+            "branch": q.branch,
+            "academic_year": q.academic_year,
+            "semester": q.semester,
             "topic": q.topic,
             "difficulty": q.difficulty,
             "question_count": q.question_count,
@@ -43,6 +50,18 @@ async def generate_quiz(payload: QuizCreateRequest, db: Session = Depends(get_db
     selected_model = setting.selected_model if setting else "qwen2.5:3b"
 
     title = payload.title or f"{payload.subject} Quiz: {payload.topic}"
+    if payload.document_id:
+        get_scoped_document(
+            db, payload.document_id,
+            education_level=payload.education_level,
+            class_grade=payload.class_grade,
+            university=payload.university,
+            scheme=payload.scheme,
+            branch=payload.branch,
+            academic_year=payload.academic_year,
+            semester=payload.semester,
+            subject=payload.subject,
+        )
 
     # Generate questions via LLM / RAG / Curriculum generator
     try:
@@ -54,6 +73,12 @@ async def generate_quiz(payload: QuizCreateRequest, db: Session = Depends(get_db
             question_count=payload.question_count,
             document_id=payload.document_id,
             question_type=payload.question_type,
+            education_level=payload.education_level,
+            university=payload.university,
+            scheme=payload.scheme,
+            branch=payload.branch,
+            academic_year=payload.academic_year,
+            semester=payload.semester,
             ollama_url=ollama_url,
             model_name=selected_model
         )
@@ -73,7 +98,10 @@ async def generate_quiz(payload: QuizCreateRequest, db: Session = Depends(get_db
         question_count=len(questions_data),
         document_id=payload.document_id,
         education_level=payload.education_level,
+        university=payload.university,
+        scheme=payload.scheme,
         branch=payload.branch,
+        academic_year=payload.academic_year,
         semester=payload.semester,
         question_type=payload.question_type,
         source_verified=bool(payload.document_id)
@@ -107,6 +135,12 @@ async def generate_quiz(payload: QuizCreateRequest, db: Session = Depends(get_db
         "title": quiz.title,
         "subject": quiz.subject,
         "class_grade": quiz.class_grade,
+        "education_level": quiz.education_level,
+        "university": quiz.university,
+        "scheme": quiz.scheme,
+        "branch": quiz.branch,
+        "academic_year": quiz.academic_year,
+        "semester": quiz.semester,
         "topic": quiz.topic,
         "difficulty": quiz.difficulty,
         "question_count": len(saved_qs),
@@ -138,6 +172,12 @@ def get_quiz_for_taking(quiz_id: int, db: Session = Depends(get_db)):
         "title": quiz.title,
         "subject": quiz.subject,
         "class_grade": quiz.class_grade,
+        "education_level": quiz.education_level,
+        "university": quiz.university,
+        "scheme": quiz.scheme,
+        "branch": quiz.branch,
+        "academic_year": quiz.academic_year,
+        "semester": quiz.semester,
         "topic": quiz.topic,
         "difficulty": quiz.difficulty,
         "question_count": len(questions),

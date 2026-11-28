@@ -12,6 +12,7 @@ class SettingsBase(BaseModel):
     default_response_style: str = "detailed"
     education_level: str = "School"
     university: str = ""
+    scheme: str = ""
     branch: str = "General"
     academic_year: str = ""
     semester: str = ""
@@ -62,7 +63,10 @@ class ChatMessageCreate(BaseModel):
     class_grade: Optional[str] = "Class 10"
     response_style: Optional[str] = "detailed" # simple, detailed, 2-mark, 5-mark, 10-mark, point-wise, examples
     education_level: Optional[str] = "School"
+    university: Optional[str] = ""
+    scheme: Optional[str] = ""
     branch: Optional[str] = "General"
+    academic_year: Optional[str] = ""
     semester: Optional[str] = ""
 
 class ChatMessageResponse(BaseModel):
@@ -101,7 +105,10 @@ class QuizCreateRequest(BaseModel):
     question_count: int = 5
     document_id: Optional[int] = None
     education_level: str = "School"
+    university: str = ""
+    scheme: str = ""
     branch: str = "General"
+    academic_year: str = ""
     semester: str = ""
     question_type: str = "mcq"
 
