@@ -10,23 +10,10 @@ from app.models import ChatConversation, ChatMessage, StudentSetting, chat_conve
 from app.schemas import ChatMessageCreate, ConversationContextUpdate, ConversationDocumentsUpdate
 from app.services.ollama_service import ollama_service
 from app.services.rag_service import rag_service
-from app.services.curriculum_service import get_scoped_document
+from app.models import Document
 from app.services.tutor_prompts import SUGGESTED_QUESTIONS_BY_SUBJECT
 
 router = APIRouter(prefix="/api/chat", tags=["Chatbot"])
-
-def _document_scope(conversation: ChatConversation):
-    return {
-        "education_level": conversation.education_level,
-        "class_grade": conversation.class_grade,
-        "university": conversation.university,
-        "scheme": conversation.scheme,
-        "branch": conversation.branch,
-        "academic_year": conversation.academic_year,
-        "semester": conversation.semester,
-        "subject": conversation.subject,
-    }
-
 
 def _conversation_documents(conversation: ChatConversation):
     documents = list(conversation.documents or [])
@@ -54,10 +41,13 @@ def _serialize_chat_document(document):
 
 def _replace_conversation_documents(db: Session, conversation: ChatConversation, document_ids: List[int]):
     unique_ids = list(dict.fromkeys(document_ids))
-    documents = []
-    scope = _document_scope(conversation)
-    for document_id in unique_ids:
-        documents.append(get_scoped_document(db, document_id, **scope))
+    documents_by_id = {
+        document.id: document
+        for document in db.query(Document).filter(Document.id.in_(unique_ids)).all()
+    } if unique_ids else {}
+    if len(documents_by_id) != len(unique_ids):
+        raise HTTPException(status_code=404, detail="One or more selected study materials were not found.")
+    documents = [documents_by_id[document_id] for document_id in unique_ids]
     conversation.documents = documents
     conversation.document = documents[0] if documents else None
     db.commit()
@@ -100,13 +90,18 @@ def _prepare_conversation(payload: ChatMessageCreate, db: Session):
 
     if not conversation:
         title = payload.message[:35] + ("..." if len(payload.message) > 35 else "")
-        conversation = ChatConversation(title=title)
+        conversation = ChatConversation(
+            title=title,
+            subject=payload.subject or "General",
+            class_grade=payload.class_grade or "Any Level",
+            education_level=payload.education_level or "General",
+        )
         db.add(conversation)
 
-    conversation.subject = payload.subject or conversation.subject or "Science"
-    conversation.class_grade = payload.class_grade or conversation.class_grade or "Class 10"
+    conversation.subject = payload.subject or conversation.subject or "General"
+    conversation.class_grade = payload.class_grade or conversation.class_grade or "Any Level"
     conversation.response_style = payload.response_style or conversation.response_style or "detailed"
-    conversation.education_level = payload.education_level or conversation.education_level or "School"
+    conversation.education_level = payload.education_level or conversation.education_level or "General"
     conversation.university = payload.university or conversation.university or ""
     conversation.scheme = payload.scheme or conversation.scheme or ""
     conversation.branch = payload.branch or conversation.branch or "General"
@@ -160,11 +155,11 @@ def list_conversations(db: Session = Depends(get_db)):
 @router.post("/conversations")
 def create_conversation(
     title: str = "New Study Session",
-    subject: str = "Science",
-    class_grade: str = "Class 10",
+    subject: str = "General",
+    class_grade: str = "Any Level",
     response_style: str = "detailed",
     document_id: int = None,
-    education_level: str = "School",
+    education_level: str = "General",
     university: str = "",
     scheme: str = "",
     branch: str = "General",
@@ -186,11 +181,9 @@ def create_conversation(
         document_id=document_id
     )
     if document_id:
-        document = get_scoped_document(
-            db, document_id, education_level=education_level, class_grade=class_grade,
-            university=university, scheme=scheme, branch=branch,
-            academic_year=academic_year, semester=semester, subject=subject,
-        )
+        document = db.query(Document).filter(Document.id == document_id).first()
+        if not document:
+            raise HTTPException(status_code=404, detail="Study material not found.")
         conv.document = document
         conv.documents = [document]
     db.add(conv)

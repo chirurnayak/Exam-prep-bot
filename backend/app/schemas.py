@@ -60,15 +60,15 @@ class ChatMessageCreate(BaseModel):
     conversation_id: Optional[int] = None
     document_id: Optional[int] = None
     document_ids: List[int] = Field(default_factory=list)
-    subject: Optional[str] = "General"
-    class_grade: Optional[str] = "Class 10"
+    subject: Optional[str] = None
+    class_grade: Optional[str] = None
     response_style: Optional[str] = "detailed" # simple, detailed, 2-mark, 5-mark, 10-mark, point-wise, examples
-    education_level: Optional[str] = "School"
-    university: Optional[str] = ""
-    scheme: Optional[str] = ""
-    branch: Optional[str] = "General"
-    academic_year: Optional[str] = ""
-    semester: Optional[str] = ""
+    education_level: Optional[str] = None
+    university: Optional[str] = None
+    scheme: Optional[str] = None
+    branch: Optional[str] = None
+    academic_year: Optional[str] = None
+    semester: Optional[str] = None
 
 class ConversationContextUpdate(BaseModel):
     subject: Optional[str] = None
@@ -113,12 +113,13 @@ class ChatConversationResponse(BaseModel):
 # Quiz Schemas
 class QuizCreateRequest(BaseModel):
     title: Optional[str] = None
-    subject: str = "Science"
-    class_grade: str = "Class 10"
-    topic: str
+    subject: str = "Study Material"
+    class_grade: str = "Any Level"
+    topic: str = ""
     difficulty: str = "Medium" # Easy, Medium, Hard
-    question_count: int = 5
+    question_count: int = Field(default=5, ge=1, le=30)
     document_id: Optional[int] = None
+    document_ids: List[int] = Field(default_factory=list)
     education_level: str = "School"
     university: str = ""
     scheme: str = ""

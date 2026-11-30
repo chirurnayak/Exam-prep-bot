@@ -10,6 +10,13 @@ chat_conversation_documents = Table(
     Column("document_id", Integer, ForeignKey("documents.id", ondelete="CASCADE"), primary_key=True),
 )
 
+quiz_documents = Table(
+    "quiz_documents",
+    Base.metadata,
+    Column("quiz_id", Integer, ForeignKey("quizzes.id", ondelete="CASCADE"), primary_key=True),
+    Column("document_id", Integer, ForeignKey("documents.id", ondelete="CASCADE"), primary_key=True),
+)
+
 class StudentSetting(Base):
     __tablename__ = "student_settings"
 
@@ -55,6 +62,7 @@ class Document(Base):
 
     chunks = relationship("DocumentChunk", back_populates="document", cascade="all, delete-orphan")
     conversations = relationship("ChatConversation", secondary=chat_conversation_documents, back_populates="documents")
+    quizzes = relationship("Quiz", secondary=quiz_documents, back_populates="documents")
 
 class DocumentChunk(Base):
     __tablename__ = "document_chunks"
@@ -126,7 +134,8 @@ class Quiz(Base):
 
     questions = relationship("QuizQuestion", back_populates="quiz", cascade="all, delete-orphan")
     attempts = relationship("QuizAttempt", back_populates="quiz", cascade="all, delete-orphan")
-    document = relationship("Document")
+    document = relationship("Document", foreign_keys=[document_id])
+    documents = relationship("Document", secondary=quiz_documents, back_populates="quizzes")
 
 class QuizQuestion(Base):
     __tablename__ = "quiz_questions"

@@ -58,11 +58,17 @@ class OllamaService:
         document_selected: bool = False,
     ) -> str:
         system_intro = BASE_SYSTEM_PROMPT.format(class_grade=class_grade, subject=subject)
-        academic_context = (
-            f"\nAcademic context: {education_level}; university/curriculum: {university or 'Not specified'}; "
-            f"scheme: {scheme or 'Not specified'}; branch: {branch}; "
-            f"academic year: {academic_year or 'Not specified'}; semester: {semester or 'Not specified'}."
-        )
+        academic_context = ""
+        if not (
+            education_level == "General"
+            and class_grade in {"General", "Any Level"}
+            and subject in {"General", "Study Material"}
+        ):
+            academic_context = (
+                f"\nAcademic context: {education_level}; university/curriculum: {university or 'Not specified'}; "
+                f"scheme: {scheme or 'Not specified'}; branch: {branch}; "
+                f"academic year: {academic_year or 'Not specified'}; semester: {semester or 'Not specified'}."
+            )
         style_instruction = RESPONSE_STYLE_GUIDES.get(response_style.lower(), RESPONSE_STYLE_GUIDES["detailed"])
         curriculum_guard = ""
         if document_selected and not context_chunks:
@@ -88,7 +94,7 @@ Do not invent VTU course names, codes, scheme details, module topics, or exam pa
 1. Treat the provided excerpts as the only evidence for claims attributed to the selected document.
 2. Cite document name and page number for supported claims.
 3. If the excerpts do not contain enough information, say so plainly. Do not invent PDF content, citations, or unsupported facts.
-4. Only provide additional general explanation if it is clearly labeled as outside the uploaded material.
+4. Do not supplement a document-grounded answer with facts from general knowledge or other sources.
 """
 
         conversation_context = ""

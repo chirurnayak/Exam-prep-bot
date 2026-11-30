@@ -1,3 +1,4 @@
+import asyncio
 import sys
 from pathlib import Path
 
@@ -84,13 +85,18 @@ assert "=== RELEVANT STUDY MATERIAL EXCERPTS" in prompt
 
 print("6. Testing Quiz Generation Logic & Evaluation...")
 from app.services.quiz_service import QuizService
-quiz_questions = QuizService._generate_curriculum_fallback_questions(
+quiz_questions = asyncio.run(QuizService.generate_quiz_questions(
     topic="Photosynthesis",
     subject="Science",
     class_grade="Class 10",
     difficulty="Medium",
-    count=3
-)
+    question_count=3,
+    document_ids=[doc_id],
+    source_chunks=[
+        {"document": result.get("document", pdf_file.name), "page": result.get("page", 1), "content": result["content"]}
+        for result in results
+    ],
+))
 print(f"   Generated {len(quiz_questions)} quiz questions:")
 for i, q in enumerate(quiz_questions):
     print(f"   Q{i+1}: {q['question_text'][:70]}...")

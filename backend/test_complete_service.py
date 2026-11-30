@@ -144,7 +144,15 @@ async def test_full_application():
         class_grade="Class 10",
         difficulty="Medium",
         question_count=3,
-        document_id=doc_id
+        document_ids=[doc_id],
+        source_chunks=[
+            {
+                "document": chunk.get("document", pdf_path.name),
+                "page": chunk.get("page", 1),
+                "content": chunk.get("content", ""),
+            }
+            for chunk in relevant_chunks
+        ],
     )
     print(f"✓ Generated {len(quiz_questions)} quiz question(s):")
     for i, q in enumerate(quiz_questions):

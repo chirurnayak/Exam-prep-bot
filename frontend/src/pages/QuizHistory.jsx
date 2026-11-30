@@ -125,6 +125,10 @@ export default function QuizHistory() {
                   <p className="text-xs text-slate-500 mt-0.5">
                     Topic: <strong>{item.topic}</strong>
                   </p>
+                  <p className="text-[11px] text-slate-500 mt-1">
+                    {item.question_count || 0} questions
+                    {item.document_names?.length > 0 && <> · PDFs: {item.document_names.join(', ')}</>}
+                  </p>
                   <p className="text-[11px] text-slate-400 flex items-center gap-1.5 mt-1.5">
                     <Calendar className="w-3.5 h-3.5" />
                     {new Date(item.completed_at).toLocaleString()}
@@ -178,6 +182,10 @@ export default function QuizHistory() {
                 </h3>
                 <p className="text-xs text-slate-500 mt-0.5">
                   Completed on {new Date(selectedAttempt.completed_at).toLocaleString()}
+                </p>
+                <p className="text-[11px] text-slate-500 mt-1">
+                  {selectedAttempt.question_count || 0} questions
+                  {selectedAttempt.document_names?.length > 0 && <> · PDFs: {selectedAttempt.document_names.join(', ')}</>}
                 </p>
               </div>
 

@@ -25,6 +25,7 @@ app.add_middleware(
 
 from fastapi.staticfiles import StaticFiles
 from pathlib import Path
+from starlette.responses import JSONResponse
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
 # Include routers
@@ -45,11 +46,13 @@ frontend_dist = Path(__file__).resolve().parent.parent.parent / "frontend" / "di
 if frontend_dist.exists():
     class SPAStaticFiles(StaticFiles):
         async def get_response(self, path, scope):
+            clean_path = path.replace("\\", "/").lstrip("/")
+            if clean_path == "api" or clean_path.startswith("api/"):
+                return JSONResponse(status_code=404, content={"detail": "Not Found"})
             try:
                 return await super().get_response(path, scope)
             except StarletteHTTPException as exc:
-                clean_path = path.lstrip("/")
-                if exc.status_code == 404 and clean_path != "api" and not clean_path.startswith("api/") and "." not in Path(path).name:
+                if exc.status_code == 404 and "." not in Path(path).name:
                     return await super().get_response("index.html", scope)
                 raise
 

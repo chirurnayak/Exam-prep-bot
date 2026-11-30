@@ -1,13 +1,94 @@
+import re
+from typing import List
 from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy.orm import Session
 from sqlalchemy import desc
 from app.database import get_db
-from app.models import Quiz, QuizQuestion, QuizAttempt, StudentSetting, Document
+from app.models import Quiz, QuizQuestion, QuizAttempt, StudentSetting, Document, DocumentChunk
 from app.schemas import QuizCreateRequest, QuizSubmitRequest
 from app.services.quiz_service import QuizService
-from app.services.curriculum_service import get_scoped_document
+from app.services.rag_service import rag_service
 
 router = APIRouter(prefix="/api/quizzes", tags=["Quiz"])
+
+def _quiz_documents(quiz: Quiz):
+    documents = list(quiz.documents or [])
+    if quiz.document and all(document.id != quiz.document.id for document in documents):
+        documents.append(quiz.document)
+    return documents
+
+
+def _build_source_chunks(db: Session, documents: List[Document], topic: str):
+    chunks_by_document = []
+    for document in documents:
+        rows = db.query(DocumentChunk).filter(
+            DocumentChunk.document_id == document.id
+        ).order_by(DocumentChunk.chunk_index.asc()).all()
+        if not rows:
+            chunks_by_document.append([])
+            continue
+
+        document_chunks = []
+        if topic.strip():
+            relevant = rag_service.query_relevant_chunks(topic, document_id=document.id, top_k=12)
+            if relevant:
+                document_chunks.extend(relevant)
+            else:
+                topic_terms = [
+                    term.casefold()
+                    for term in re.findall(r"[A-Za-z0-9]+", topic)
+                    if len(term) > 2
+                ]
+                for row in rows:
+                    content = row.content or ""
+                    if topic_terms and any(term in content.casefold() for term in topic_terms):
+                        document_chunks.append({
+                            "document": document.filename,
+                            "page": row.page_number,
+                            "content": content,
+                        })
+        else:
+            document_chunks.extend({
+                "document": document.filename,
+                "page": row.page_number,
+                "content": row.content or "",
+            } for row in rows)
+        chunks_by_document.append(document_chunks)
+
+    if topic.strip() and not any(chunks_by_document):
+        raise HTTPException(
+            status_code=422,
+            detail="The requested topic was not found in the selected PDFs. No unrelated questions were generated.",
+        )
+    if not any(chunks_by_document):
+        raise HTTPException(
+            status_code=422,
+            detail="The selected PDFs contain no extractable text. Upload text-based PDFs and try again.",
+        )
+
+    max_context_chars = 60000
+    selected = []
+    used_chars = 0
+    max_chunks = max((len(document_chunks) for document_chunks in chunks_by_document), default=0)
+    for chunk_index in range(max_chunks):
+        for document_chunks in chunks_by_document:
+            if chunk_index >= len(document_chunks):
+                continue
+            chunk = document_chunks[chunk_index]
+            content = str(chunk.get("content", "")).strip()
+            if not content:
+                continue
+            if used_chars + len(content) > max_context_chars:
+                remaining = max_context_chars - used_chars
+                if remaining < 300:
+                    return selected
+                content = content[:remaining]
+            selected.append({**chunk, "content": content})
+            used_chars += len(content)
+            if used_chars >= max_context_chars:
+                return selected
+    return selected
+
 
 @router.get("/")
 def list_quizzes(db: Session = Depends(get_db)):
@@ -21,6 +102,7 @@ def list_quizzes(db: Session = Depends(get_db)):
             .order_by(desc(QuizAttempt.completed_at))
             .first()
         )
+        quiz_documents = _quiz_documents(q)
         res.append({
             "id": q.id,
             "title": q.title,
@@ -36,7 +118,9 @@ def list_quizzes(db: Session = Depends(get_db)):
             "difficulty": q.difficulty,
             "question_count": q.question_count,
             "document_id": q.document_id,
-            "document_name": q.document.filename if q.document else None,
+            "document_name": quiz_documents[0].filename if quiz_documents else None,
+            "document_ids": [document.id for document in quiz_documents],
+            "document_names": [document.filename for document in quiz_documents],
             "attempt_count": attempt_count,
             "last_score": f"{last_attempt.score}/{last_attempt.total_marks} ({last_attempt.percentage}%)" if last_attempt else None,
             "created_at": q.created_at
@@ -49,36 +133,37 @@ async def generate_quiz(payload: QuizCreateRequest, db: Session = Depends(get_db
     ollama_url = setting.ollama_url if setting else "http://localhost:11434"
     selected_model = setting.selected_model if setting else "qwen2.5:3b"
 
-    title = payload.title or f"{payload.subject} Quiz: {payload.topic}"
-    if payload.document_id:
-        get_scoped_document(
-            db, payload.document_id,
-            education_level=payload.education_level,
-            class_grade=payload.class_grade,
-            university=payload.university,
-            scheme=payload.scheme,
-            branch=payload.branch,
-            academic_year=payload.academic_year,
-            semester=payload.semester,
-            subject=payload.subject,
-        )
+    if payload.difficulty not in {"Medium", "Hard"}:
+        raise HTTPException(status_code=422, detail="Difficulty must be Medium or Hard.")
+    document_ids = list(dict.fromkeys(payload.document_ids + ([payload.document_id] if payload.document_id else [])))
+    if not document_ids:
+        raise HTTPException(status_code=422, detail="Upload and select at least one PDF study material.")
+    documents_by_id = {
+        document.id: document
+        for document in db.query(Document).filter(Document.id.in_(document_ids)).all()
+    }
+    if len(documents_by_id) != len(document_ids):
+        raise HTTPException(status_code=404, detail="One or more selected study materials were not found.")
+    documents = [documents_by_id[document_id] for document_id in document_ids]
+    source_chunks = _build_source_chunks(db, documents, payload.topic)
+    topic = payload.topic.strip() or "Entire uploaded material"
+    title = payload.title or (
+        f"Quiz: {topic}" if payload.topic.strip()
+        else f"Study Material Quiz: {documents[0].filename}"
+    )
 
-    # Generate questions via LLM / RAG / Curriculum generator
+    # Generate questions using only excerpts from the selected PDFs.
     try:
         questions_data = await QuizService.generate_quiz_questions(
             topic=payload.topic,
-            subject=payload.subject,
-            class_grade=payload.class_grade,
+            subject="Study Material",
+            class_grade="Any Level",
             difficulty=payload.difficulty,
             question_count=payload.question_count,
-            document_id=payload.document_id,
+            document_ids=document_ids,
+            source_chunks=source_chunks,
             question_type=payload.question_type,
-            education_level=payload.education_level,
-            university=payload.university,
-            scheme=payload.scheme,
-            branch=payload.branch,
-            academic_year=payload.academic_year,
-            semester=payload.semester,
+            education_level="Any Level",
             ollama_url=ollama_url,
             model_name=selected_model
         )
@@ -91,20 +176,21 @@ async def generate_quiz(payload: QuizCreateRequest, db: Session = Depends(get_db
     # Save Quiz
     quiz = Quiz(
         title=title,
-        subject=payload.subject,
-        class_grade=payload.class_grade,
-        topic=payload.topic,
+        subject="Study Material",
+        class_grade="Any Level",
+        topic=topic,
         difficulty=payload.difficulty,
         question_count=len(questions_data),
-        document_id=payload.document_id,
-        education_level=payload.education_level,
-        university=payload.university,
-        scheme=payload.scheme,
-        branch=payload.branch,
-        academic_year=payload.academic_year,
-        semester=payload.semester,
-        question_type=payload.question_type,
-        source_verified=bool(payload.document_id)
+        document_id=documents[0].id,
+        education_level="Any Level",
+        university="",
+        scheme="",
+        branch="General",
+        academic_year="",
+        semester="",
+        question_type="mcq",
+        source_verified=True,
+        documents=documents,
     )
     db.add(quiz)
     db.commit()
@@ -145,6 +231,8 @@ async def generate_quiz(payload: QuizCreateRequest, db: Session = Depends(get_db
         "difficulty": quiz.difficulty,
         "question_count": len(saved_qs),
         "document_id": quiz.document_id,
+        "document_ids": [document.id for document in documents],
+        "document_names": [document.filename for document in documents],
         "created_at": quiz.created_at,
         "questions": [
             {
@@ -182,6 +270,8 @@ def get_quiz_for_taking(quiz_id: int, db: Session = Depends(get_db)):
         "difficulty": quiz.difficulty,
         "question_count": len(questions),
         "document_id": quiz.document_id,
+        "document_ids": [document.id for document in _quiz_documents(quiz)],
+        "document_names": [document.filename for document in _quiz_documents(quiz)],
         "created_at": quiz.created_at,
         "questions": [
             {
@@ -236,6 +326,7 @@ def get_quiz_history(db: Session = Depends(get_db)):
     res = []
     for a in attempts:
         quiz = db.query(Quiz).filter(Quiz.id == a.quiz_id).first()
+        quiz_documents = _quiz_documents(quiz) if quiz else []
         res.append({
             "id": a.id,
             "quiz_id": a.quiz_id,
@@ -243,6 +334,8 @@ def get_quiz_history(db: Session = Depends(get_db)):
             "topic": quiz.topic if quiz else "Topic",
             "subject": quiz.subject if quiz else "General",
             "difficulty": quiz.difficulty if quiz else "Medium",
+            "question_count": quiz.question_count if quiz else 0,
+            "document_names": [document.filename for document in quiz_documents],
             "score": a.score,
             "total_marks": a.total_marks,
             "percentage": a.percentage,
@@ -257,6 +350,7 @@ def get_attempt_detail(attempt_id: int, db: Session = Depends(get_db)):
         raise HTTPException(status_code=404, detail="Attempt not found")
 
     quiz = db.query(Quiz).filter(Quiz.id == attempt.quiz_id).first()
+    quiz_documents = _quiz_documents(quiz) if quiz else []
 
     return {
         "id": attempt.id,
@@ -265,6 +359,8 @@ def get_attempt_detail(attempt_id: int, db: Session = Depends(get_db)):
         "topic": quiz.topic if quiz else "General",
         "subject": quiz.subject if quiz else "Science",
         "difficulty": quiz.difficulty if quiz else "Medium",
+        "question_count": quiz.question_count if quiz else 0,
+        "document_names": [document.filename for document in quiz_documents],
         "score": attempt.score,
         "total_marks": attempt.total_marks,
         "percentage": attempt.percentage,
