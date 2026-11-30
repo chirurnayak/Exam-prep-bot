@@ -25,6 +25,7 @@ app.add_middleware(
 
 from fastapi.staticfiles import StaticFiles
 from pathlib import Path
+from starlette.exceptions import HTTPException as StarletteHTTPException
 
 # Include routers
 app.include_router(dashboard.router)
@@ -42,7 +43,17 @@ def health_check():
 # Mount frontend production build if available
 frontend_dist = Path(__file__).resolve().parent.parent.parent / "frontend" / "dist"
 if frontend_dist.exists():
-    app.mount("/", StaticFiles(directory=str(frontend_dist), html=True), name="frontend")
+    class SPAStaticFiles(StaticFiles):
+        async def get_response(self, path, scope):
+            try:
+                return await super().get_response(path, scope)
+            except StarletteHTTPException as exc:
+                clean_path = path.lstrip("/")
+                if exc.status_code == 404 and clean_path != "api" and not clean_path.startswith("api/") and "." not in Path(path).name:
+                    return await super().get_response("index.html", scope)
+                raise
+
+    app.mount("/", SPAStaticFiles(directory=str(frontend_dist), html=True), name="frontend")
 else:
     @app.get("/")
     def root():

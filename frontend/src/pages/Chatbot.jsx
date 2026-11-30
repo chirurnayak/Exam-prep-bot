@@ -15,7 +15,12 @@ import {
   Info,
   ChevronDown,
   Layers,
-  ArrowRight
+  ArrowRight,
+  Paperclip,
+  X,
+  LoaderCircle,
+  AlertCircle,
+  FileCheck2
 } from 'lucide-react';
 import MarkdownRenderer from '../components/MarkdownRenderer';
 import { chatApi, documentsApi } from '../api/client';
@@ -46,6 +51,10 @@ export default function Chatbot({ studentInfo }) {
   const [inputMessage, setInputMessage] = useState('');
   const [loading, setLoading] = useState(false);
   const [documents, setDocuments] = useState([]);
+  const [attachedDocuments, setAttachedDocuments] = useState([]);
+  const [uploadingFiles, setUploadingFiles] = useState(false);
+  const [uploadError, setUploadError] = useState('');
+  const [chatError, setChatError] = useState('');
 
   // Tutor controls
   const [selectedClass, setSelectedClass] = useState(studentInfo?.target_class || 'Class 10');
@@ -71,6 +80,17 @@ export default function Chatbot({ studentInfo }) {
       && document.academic_year === selectedAcademicYear
       && document.semester === selectedSemester;
   });
+  const mismatchedAttachments = attachedDocuments.filter((document) => (
+    document.education_level !== selectedEducationLevel
+    || document.subject !== selectedSubject
+    || (isEngineering
+      ? document.university !== selectedUniversity
+        || document.scheme !== selectedScheme
+        || document.branch !== selectedBranch
+        || document.academic_year !== selectedAcademicYear
+        || document.semester !== selectedSemester
+      : document.class_grade !== selectedClass)
+  ));
   const availableSubjects = isEngineering
     ? [...new Set([...(studentInfo?.subjects || []), ...scopedDocuments.map((document) => document.subject)])].filter(Boolean)
     : NCERT_SUBJECTS;
@@ -96,6 +116,7 @@ export default function Chatbot({ studentInfo }) {
 
   const messagesEndRef = useRef(null);
   const textareaRef = useRef(null);
+  const fileInputRef = useRef(null);
 
   const scrollToBottom = () => {
     messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
@@ -133,8 +154,13 @@ export default function Chatbot({ studentInfo }) {
           setSelectedAcademicYear(res.data.academic_year || '');
           setSelectedSemester(res.data.semester || '');
           setSelectedStyle(res.data.response_style || 'detailed');
+          setAttachedDocuments(res.data.documents || []);
           if (res.data.document_id) {
             setSelectedDocId(String(res.data.document_id));
+          } else if (res.data.document_ids?.length) {
+            setSelectedDocId(String(res.data.document_ids[0]));
+          } else {
+            setSelectedDocId('');
           }
         })
         .catch((err) => {
@@ -182,11 +208,13 @@ export default function Chatbot({ studentInfo }) {
         response_style: selectedStyle,
         document_id: selectedDocId ? Number(selectedDocId) : null,
       });
-      setConversations([res.data, ...conversations]);
+      setConversations((current) => [res.data, ...current]);
       setCurrentConvId(res.data.id);
+      setAttachedDocuments(res.data.documents || []);
       setSearchParams({ conv: res.data.id });
     } catch (err) {
       console.error(err);
+      setChatError(err.response?.data?.detail || 'Could not create a new chat session.');
     }
   };
 
@@ -200,7 +228,11 @@ export default function Chatbot({ studentInfo }) {
       if (currentConvId === convId) {
         setCurrentConvId(remaining.length > 0 ? remaining[0].id : null);
         if (remaining.length > 0) setSearchParams({ conv: remaining[0].id });
-        else setSearchParams({});
+        else {
+          setAttachedDocuments([]);
+          setSelectedDocId('');
+          setSearchParams({});
+        }
       }
     } catch (err) {
       console.error(err);
@@ -214,9 +246,137 @@ export default function Chatbot({ studentInfo }) {
       setConversations([]);
       setCurrentConvId(null);
       setMessages([]);
+      setAttachedDocuments([]);
+      setSelectedDocId('');
       setSearchParams({});
     } catch (err) {
       console.error(err);
+    }
+  };
+
+  const ensureConversation = async () => {
+    if (currentConvId) return currentConvId;
+    const res = await chatApi.createConversation({
+      title: 'New Study Session',
+      subject: selectedSubject || 'General',
+      class_grade: selectedClass,
+      education_level: selectedEducationLevel,
+      university: selectedUniversity,
+      scheme: selectedScheme,
+      branch: selectedBranch,
+      academic_year: selectedAcademicYear,
+      semester: selectedSemester,
+      response_style: selectedStyle,
+    });
+    const conversationId = res.data.id;
+    setConversations((current) => [res.data, ...current]);
+    setCurrentConvId(conversationId);
+    setSearchParams({ conv: conversationId });
+    return conversationId;
+  };
+
+  const updateAttachedDocuments = async (conversationId, nextDocuments) => {
+    const res = await chatApi.updateConversationDocuments(
+      conversationId,
+      nextDocuments.map((document) => document.id),
+      {
+        subject: selectedSubject,
+        class_grade: selectedClass,
+        response_style: selectedStyle,
+        education_level: selectedEducationLevel,
+        university: selectedUniversity,
+        scheme: selectedScheme,
+        branch: selectedBranch,
+        academic_year: selectedAcademicYear,
+        semester: selectedSemester,
+      },
+    );
+    setAttachedDocuments(res.data.documents || []);
+    setConversations((current) => current.map((conversation) => (
+      conversation.id === conversationId
+        ? { ...conversation, documents: res.data.documents, document_ids: res.data.document_ids }
+        : conversation
+    )));
+  };
+
+  const persistConversationContext = async (updates) => {
+    if (!currentConvId) return;
+    const scope = {
+      subject: selectedSubject,
+      class_grade: selectedClass,
+      response_style: selectedStyle,
+      education_level: selectedEducationLevel,
+      university: selectedUniversity,
+      scheme: selectedScheme,
+      branch: selectedBranch,
+      academic_year: selectedAcademicYear,
+      semester: selectedSemester,
+      ...updates,
+    };
+    try {
+      await chatApi.updateConversationContext(currentConvId, scope);
+    } catch (error) {
+      console.error('Failed to save chat curriculum settings:', error);
+      setChatError(error.response?.data?.detail || 'Could not save this chat session settings.');
+    }
+  };
+
+  const handleUploadFiles = async (event) => {
+    const files = Array.from(event.target.files || []);
+    event.target.value = '';
+    if (!files.length) return;
+
+    setUploadingFiles(true);
+    setUploadError('');
+    try {
+      const conversationId = await ensureConversation();
+      let nextDocuments = [...attachedDocuments];
+      for (const file of files) {
+        const formData = new FormData();
+        formData.append('file', file);
+        formData.append('subject', selectedSubject || 'General');
+        formData.append('class_grade', isEngineering ? selectedAcademicYear : selectedClass);
+        formData.append('education_level', selectedEducationLevel);
+        if (isEngineering) {
+          formData.append('university', selectedUniversity);
+          formData.append('scheme', selectedScheme);
+          formData.append('branch', selectedBranch);
+          formData.append('academic_year', selectedAcademicYear);
+          formData.append('semester', selectedSemester);
+        }
+
+        const response = await documentsApi.upload(formData);
+        const uploaded = response.data;
+        const attachment = {
+          id: uploaded.id,
+          filename: uploaded.filename,
+          processing_status: uploaded.processing_status,
+          chunk_count: uploaded.chunk_count,
+        };
+        nextDocuments = [...nextDocuments.filter((document) => document.id !== attachment.id), attachment];
+        setDocuments((current) => [uploaded, ...current.filter((document) => document.id !== uploaded.id)]);
+        setAttachedDocuments(nextDocuments);
+        setSelectedDocId(String(uploaded.id));
+        await updateAttachedDocuments(conversationId, nextDocuments);
+      }
+    } catch (error) {
+      console.error('Study material upload failed:', error);
+      setUploadError(error.response?.data?.detail || error.message || 'Upload failed. Please try again.');
+      await fetchDocuments();
+    } finally {
+      setUploadingFiles(false);
+    }
+  };
+
+  const handleRemoveAttachment = async (documentId) => {
+    const nextDocuments = attachedDocuments.filter((document) => document.id !== documentId);
+    try {
+      if (currentConvId) await updateAttachedDocuments(currentConvId, nextDocuments);
+      else setAttachedDocuments(nextDocuments);
+      if (String(documentId) === selectedDocId) setSelectedDocId('');
+    } catch (error) {
+      console.error('Failed to remove chat attachment:', error);
+      setUploadError(error.response?.data?.detail || 'Could not remove this attachment from the chat.');
     }
   };
 
@@ -225,6 +385,7 @@ export default function Chatbot({ studentInfo }) {
     if (!text || !text.trim() || loading) return;
 
     setInputMessage('');
+    setChatError('');
     if (textareaRef.current) {
       textareaRef.current.style.height = 'auto';
     }
@@ -249,6 +410,7 @@ export default function Chatbot({ studentInfo }) {
           message: text,
           conversation_id: currentConvId,
           document_id: selectedDocId ? Number(selectedDocId) : null,
+          document_ids: [...new Set([...attachedDocuments.map((document) => document.id), ...(selectedDocId ? [Number(selectedDocId)] : [])])],
           subject: selectedSubject,
           class_grade: selectedClass,
           education_level: selectedEducationLevel,
@@ -333,6 +495,7 @@ export default function Chatbot({ studentInfo }) {
           message: text,
           conversation_id: currentConvId,
           document_id: selectedDocId ? Number(selectedDocId) : null,
+          document_ids: [...new Set([...attachedDocuments.map((document) => document.id), ...(selectedDocId ? [Number(selectedDocId)] : [])])],
           subject: selectedSubject,
           class_grade: selectedClass,
           education_level: selectedEducationLevel,
@@ -361,6 +524,7 @@ export default function Chatbot({ studentInfo }) {
         }
       } catch (fallbackErr) {
         console.error(fallbackErr);
+        setChatError(fallbackErr.response?.data?.detail || fallbackErr.message || 'The AI response failed. Check Ollama and try again.');
       }
     } finally {
       setLoading(false);
@@ -415,6 +579,11 @@ export default function Chatbot({ studentInfo }) {
                 <p className="text-[10px] text-slate-400 mt-0.5">
                   {c.subject} • {c.class_grade}
                 </p>
+                {c.documents?.length > 0 && (
+                  <p className="text-[10px] text-brand-600 mt-1 truncate">
+                    {c.documents.length} attached study {c.documents.length === 1 ? 'material' : 'materials'}
+                  </p>
+                )}
               </div>
               <button
                 onClick={(e) => handleDeleteConversation(e, c.id)}
@@ -443,11 +612,20 @@ export default function Chatbot({ studentInfo }) {
             <select
               value={selectedClass}
               onChange={(e) => {
-                setSelectedClass(e.target.value);
+                const nextClass = e.target.value;
+                setSelectedClass(nextClass);
                 if (isEngineering) {
-                  setSelectedAcademicYear(e.target.value);
+                  setSelectedAcademicYear(nextClass);
                   setSelectedSemester('');
                   setSelectedDocId('');
+                  persistConversationContext({
+                    class_grade: nextClass,
+                    academic_year: nextClass,
+                    semester: '',
+                  });
+                } else {
+                  setSelectedDocId('');
+                  persistConversationContext({ class_grade: nextClass });
                 }
               }}
               className="bg-white border border-slate-200 rounded-lg px-2.5 py-1.5 font-medium text-slate-700 shadow-xs focus:ring-1 focus:ring-brand-500"
@@ -458,15 +636,35 @@ export default function Chatbot({ studentInfo }) {
             </select>
 
             {isEngineering && (
-              <span className="text-[11px] text-indigo-800 bg-indigo-50 border border-indigo-100 rounded-lg px-2.5 py-1.5">
-                VTU · {selectedScheme || 'Scheme unset'} · {selectedBranch} · Sem {selectedSemester || 'unset'}
-              </span>
+              <>
+                <select
+                  value={selectedSemester}
+                  onChange={(e) => {
+                    setSelectedSemester(e.target.value);
+                    setSelectedDocId('');
+                    persistConversationContext({ semester: e.target.value });
+                  }}
+                  className="bg-white border border-slate-200 rounded-lg px-2.5 py-1.5 font-medium text-slate-700 shadow-xs focus:ring-1 focus:ring-brand-500"
+                >
+                  <option value="">Select semester</option>
+                  {({ 'First Year': ['1', '2'], 'Second Year': ['3', '4'], 'Third Year': ['5', '6'], 'Fourth Year': ['7', '8'] }[selectedAcademicYear] || []).map((semester) => (
+                    <option key={semester} value={semester}>Semester {semester}</option>
+                  ))}
+                </select>
+                <span className="text-[11px] text-indigo-800 bg-indigo-50 border border-indigo-100 rounded-lg px-2.5 py-1.5">
+                  VTU · {selectedScheme || 'Scheme unset'} · {selectedBranch}
+                </span>
+              </>
             )}
 
             {/* Subject Selector */}
             <select
               value={selectedSubject}
-              onChange={(e) => setSelectedSubject(e.target.value)}
+              onChange={(e) => {
+                setSelectedSubject(e.target.value);
+                setSelectedDocId('');
+                persistConversationContext({ subject: e.target.value });
+              }}
               disabled={isEngineering && availableSubjects.length === 0}
               className="bg-white border border-slate-200 rounded-lg px-2.5 py-1.5 font-medium text-slate-700 shadow-xs focus:ring-1 focus:ring-brand-500"
             >
@@ -483,7 +681,7 @@ export default function Chatbot({ studentInfo }) {
               className="bg-white border border-slate-200 rounded-lg px-2.5 py-1.5 font-medium text-slate-700 shadow-xs focus:ring-1 focus:ring-brand-500 max-w-[180px] truncate"
             >
               <option value="">{isEngineering ? 'Select VTU material for syllabus grounding' : 'No specific study material'}</option>
-              {scopedDocuments.map((d) => (
+              {scopedDocuments.filter((document) => document.subject === selectedSubject).map((d) => (
                 <option key={d.id} value={d.id}>
                   📄 {d.filename}
                 </option>
@@ -499,7 +697,10 @@ export default function Chatbot({ studentInfo }) {
             <span className="text-[11px] font-semibold text-slate-400 hidden sm:inline">Style:</span>
             <select
               value={selectedStyle}
-              onChange={(e) => setSelectedStyle(e.target.value)}
+              onChange={(e) => {
+                setSelectedStyle(e.target.value);
+                persistConversationContext({ response_style: e.target.value });
+              }}
               className="bg-brand-50 text-brand-800 border border-brand-200 font-semibold rounded-lg px-2.5 py-1.5 shadow-xs focus:ring-1 focus:ring-brand-500"
             >
               {RESPONSE_STYLES.map((st) => (
@@ -649,6 +850,52 @@ export default function Chatbot({ studentInfo }) {
 
         {/* Bottom Input Area */}
         <div className="p-3 sm:p-4 border-t border-slate-200/80 bg-white">
+          {attachedDocuments.length > 0 && (
+            <div className="mb-3 flex flex-wrap gap-2">
+              {attachedDocuments.map((document) => (
+                <div key={document.id} className="flex items-center gap-2 max-w-full rounded-xl border border-brand-100 bg-brand-50/70 px-3 py-2">
+                  <FileCheck2 className="w-4 h-4 shrink-0 text-brand-600" />
+                  <span className="max-w-[200px] truncate text-[11px] font-medium text-slate-700">{document.filename}</span>
+                  <span className="text-[10px] text-slate-500">
+                    {document.processing_status === 'needs_review' ? 'Text unavailable' : 'Indexed'}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => handleRemoveAttachment(document.id)}
+                    disabled={uploadingFiles || loading}
+                    className="rounded-full p-0.5 text-slate-400 hover:bg-white hover:text-rose-600 disabled:opacity-40"
+                    title="Remove from this chat"
+                    aria-label={`Remove ${document.filename} from this chat`}
+                  >
+                    <X className="w-3.5 h-3.5" />
+                  </button>
+                </div>
+              ))}
+            </div>
+          )}
+          {mismatchedAttachments.length > 0 && (
+            <p role="status" className="mb-2 text-xs text-amber-700">
+              Remove attachments that do not match the selected class, subject, and curriculum before sending.
+            </p>
+          )}
+          {uploadError && (
+            <p role="alert" className="mb-2 flex items-center gap-1.5 text-xs text-rose-700">
+              <AlertCircle className="w-4 h-4 shrink-0" /> {uploadError}
+            </p>
+          )}
+          {chatError && (
+            <p role="alert" className="mb-2 flex items-center gap-1.5 text-xs text-rose-700">
+              <AlertCircle className="w-4 h-4 shrink-0" /> {chatError}
+            </p>
+          )}
+          <input
+            ref={fileInputRef}
+            type="file"
+            accept=".pdf,application/pdf"
+            multiple
+            onChange={handleUploadFiles}
+            className="hidden"
+          />
           <div className="relative rounded-2xl border border-slate-300 focus-within:border-brand-500 focus-within:ring-2 focus-within:ring-brand-500/20 bg-white shadow-xs transition-all">
             <textarea
               ref={textareaRef}
@@ -670,10 +917,21 @@ export default function Chatbot({ studentInfo }) {
             />
             <div className="px-3 pb-2.5 flex items-center justify-between text-xs text-slate-400">
               <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => fileInputRef.current?.click()}
+                  disabled={uploadingFiles || loading}
+                  title="Attach PDF study material"
+                  aria-label="Attach PDF study material"
+                  className="inline-flex items-center gap-1.5 rounded-lg px-2 py-1 text-slate-500 hover:bg-brand-50 hover:text-brand-700 disabled:opacity-40"
+                >
+                  {uploadingFiles ? <LoaderCircle className="w-4 h-4 animate-spin" /> : <Paperclip className="w-4 h-4" />}
+                  <span className="hidden sm:inline">{uploadingFiles ? 'Uploading...' : 'Attach PDF'}</span>
+                </button>
                 <span className="text-[11px] bg-slate-100 px-2 py-0.5 rounded text-slate-500">
                   {selectedStyle.toUpperCase()}
                 </span>
-                {selectedDocId && (
+                {(selectedDocId || attachedDocuments.length > 0) && (
                   <span className="text-[11px] bg-blue-50 text-brand-700 px-2 py-0.5 rounded">
                     RAG Active
                   </span>
@@ -681,7 +939,7 @@ export default function Chatbot({ studentInfo }) {
               </div>
               <button
                 onClick={() => handleSendMessage()}
-                disabled={!inputMessage.trim() || loading}
+                disabled={!inputMessage.trim() || loading || uploadingFiles || mismatchedAttachments.length > 0}
                 className="p-2 rounded-xl bg-brand-600 hover:bg-brand-700 disabled:opacity-40 disabled:cursor-not-allowed text-white shadow-xs transition-colors"
               >
                 <Send className="w-4 h-4" />

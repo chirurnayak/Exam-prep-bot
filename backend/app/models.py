@@ -1,7 +1,14 @@
 import datetime
-from sqlalchemy import Column, Integer, String, Text, DateTime, ForeignKey, Float, Boolean, JSON
+from sqlalchemy import Column, Integer, String, Text, DateTime, ForeignKey, Float, Boolean, JSON, Table
 from sqlalchemy.orm import relationship
 from app.database import Base
+
+chat_conversation_documents = Table(
+    "chat_conversation_documents",
+    Base.metadata,
+    Column("conversation_id", Integer, ForeignKey("chat_conversations.id", ondelete="CASCADE"), primary_key=True),
+    Column("document_id", Integer, ForeignKey("documents.id", ondelete="CASCADE"), primary_key=True),
+)
 
 class StudentSetting(Base):
     __tablename__ = "student_settings"
@@ -47,6 +54,7 @@ class Document(Base):
     uploaded_at = Column(DateTime, default=datetime.datetime.utcnow)
 
     chunks = relationship("DocumentChunk", back_populates="document", cascade="all, delete-orphan")
+    conversations = relationship("ChatConversation", secondary=chat_conversation_documents, back_populates="documents")
 
 class DocumentChunk(Base):
     __tablename__ = "document_chunks"
@@ -79,7 +87,8 @@ class ChatConversation(Base):
     updated_at = Column(DateTime, default=datetime.datetime.utcnow, onupdate=datetime.datetime.utcnow)
 
     messages = relationship("ChatMessage", back_populates="conversation", cascade="all, delete-orphan")
-    document = relationship("Document")
+    document = relationship("Document", foreign_keys=[document_id])
+    documents = relationship("Document", secondary=chat_conversation_documents, back_populates="conversations")
 
 class ChatMessage(Base):
     __tablename__ = "chat_messages"

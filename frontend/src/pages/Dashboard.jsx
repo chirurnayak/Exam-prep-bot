@@ -12,7 +12,8 @@ import {
   CheckCircle2,
   AlertTriangle,
   Cpu,
-  BookOpen
+  BookOpen,
+  MessageCircle
 } from 'lucide-react';
 import { dashboardApi } from '../api/client';
 
@@ -65,7 +66,7 @@ export default function Dashboard({ studentInfo, ollamaStatus }) {
               Ask AI Tutor
             </button>
             <button
-              onClick={() => navigate('/materials')}
+              onClick={() => navigate('/chat')}
               className="px-4 py-2.5 rounded-xl bg-white/15 backdrop-blur-md text-white font-medium text-sm hover:bg-white/20 transition-all flex items-center gap-2"
             >
               <Upload className="w-4 h-4" />
@@ -103,14 +104,13 @@ export default function Dashboard({ studentInfo, ollamaStatus }) {
             </p>
           </div>
           <button
-            onClick={() => navigate('/materials')}
+            onClick={() => navigate('/chat')}
             className="mt-4 text-xs font-semibold text-brand-600 hover:text-brand-700 flex items-center gap-1 group"
           >
             Manage materials
             <ArrowRight className="w-3.5 h-3.5 group-hover:translate-x-0.5 transition-transform" />
           </button>
         </div>
-
         {/* Stat 2 */}
         <div className="bg-white p-5 rounded-2xl border border-slate-200/80 shadow-xs hover:shadow-md transition-shadow">
           <div className="flex items-center justify-between">
@@ -331,6 +331,18 @@ export default function Dashboard({ studentInfo, ollamaStatus }) {
             )}
           </div>
         </div>
+        <button
+          type="button"
+          onClick={() => navigate('/chat')}
+          title="Chat with AI Tutor"
+          aria-label="Chat with AI Tutor"
+          className="group fixed bottom-6 right-6 z-30 w-14 h-14 rounded-full bg-gradient-to-tr from-brand-600 to-purpleBrand-600 text-white shadow-xl shadow-brand-700/30 flex items-center justify-center transition-transform hover:scale-105 active:scale-95 focus:outline-none focus:ring-4 focus:ring-brand-300"
+        >
+          <MessageCircle className="w-6 h-6" />
+          <span className="absolute right-full mr-3 whitespace-nowrap rounded-lg bg-slate-900 px-3 py-2 text-xs font-semibold text-white opacity-0 transition-opacity group-hover:opacity-100 pointer-events-none">
+            Chat with AI Tutor
+          </span>
+        </button>
       </div>
     </div>
   );

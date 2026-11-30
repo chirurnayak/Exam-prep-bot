@@ -1,18 +1,133 @@
 import json
 import datetime
+from typing import List
 from fastapi import APIRouter, Depends, HTTPException, Query
 from fastapi.responses import StreamingResponse
 from sqlalchemy.orm import Session
 from sqlalchemy import desc
 from app.database import get_db
-from app.models import ChatConversation, ChatMessage, StudentSetting
-from app.schemas import ChatMessageCreate
+from app.models import ChatConversation, ChatMessage, StudentSetting, chat_conversation_documents
+from app.schemas import ChatMessageCreate, ConversationContextUpdate, ConversationDocumentsUpdate
 from app.services.ollama_service import ollama_service
 from app.services.rag_service import rag_service
 from app.services.curriculum_service import get_scoped_document
 from app.services.tutor_prompts import SUGGESTED_QUESTIONS_BY_SUBJECT
 
 router = APIRouter(prefix="/api/chat", tags=["Chatbot"])
+
+def _document_scope(conversation: ChatConversation):
+    return {
+        "education_level": conversation.education_level,
+        "class_grade": conversation.class_grade,
+        "university": conversation.university,
+        "scheme": conversation.scheme,
+        "branch": conversation.branch,
+        "academic_year": conversation.academic_year,
+        "semester": conversation.semester,
+        "subject": conversation.subject,
+    }
+
+
+def _conversation_documents(conversation: ChatConversation):
+    documents = list(conversation.documents or [])
+    if conversation.document and all(document.id != conversation.document.id for document in documents):
+        documents.append(conversation.document)
+    return documents
+
+
+def _serialize_chat_document(document):
+    return {
+        "id": document.id,
+        "filename": document.filename,
+        "processing_status": document.processing_status,
+        "chunk_count": document.chunk_count,
+        "subject": document.subject,
+        "class_grade": document.class_grade,
+        "education_level": document.education_level,
+        "university": document.university,
+        "scheme": document.scheme,
+        "branch": document.branch,
+        "academic_year": document.academic_year,
+        "semester": document.semester,
+    }
+
+
+def _replace_conversation_documents(db: Session, conversation: ChatConversation, document_ids: List[int]):
+    unique_ids = list(dict.fromkeys(document_ids))
+    documents = []
+    scope = _document_scope(conversation)
+    for document_id in unique_ids:
+        documents.append(get_scoped_document(db, document_id, **scope))
+    conversation.documents = documents
+    conversation.document = documents[0] if documents else None
+    db.commit()
+    return documents
+
+
+def _update_conversation_context(conversation: ChatConversation, payload: ConversationContextUpdate):
+    if payload.education_level is not None and payload.education_level not in {"School", "Engineering"}:
+        raise HTTPException(status_code=422, detail="Education level must be School or Engineering.")
+    for field in (
+        "subject", "class_grade", "response_style", "education_level", "university",
+        "scheme", "branch", "academic_year", "semester",
+    ):
+        value = getattr(payload, field)
+        if value is not None:
+            setattr(conversation, field, value)
+
+
+def _retrieve_document_context(message: str, documents):
+    context_chunks = []
+    sources = []
+    for document in documents:
+        chunks = rag_service.query_relevant_chunks(message, document_id=document.id, top_k=4)
+        for chunk in chunks:
+            context_chunks.append(chunk)
+            sources.append({
+                "document": chunk.get("document", document.filename),
+                "page": chunk.get("page", 1),
+                "snippet": chunk.get("content", "")[:180] + "...",
+            })
+    return context_chunks, sources
+
+
+def _prepare_conversation(payload: ChatMessageCreate, db: Session):
+    conversation = None
+    if payload.conversation_id:
+        conversation = db.query(ChatConversation).filter(ChatConversation.id == payload.conversation_id).first()
+        if not conversation:
+            raise HTTPException(status_code=404, detail="Conversation not found")
+
+    if not conversation:
+        title = payload.message[:35] + ("..." if len(payload.message) > 35 else "")
+        conversation = ChatConversation(title=title)
+        db.add(conversation)
+
+    conversation.subject = payload.subject or conversation.subject or "Science"
+    conversation.class_grade = payload.class_grade or conversation.class_grade or "Class 10"
+    conversation.response_style = payload.response_style or conversation.response_style or "detailed"
+    conversation.education_level = payload.education_level or conversation.education_level or "School"
+    conversation.university = payload.university or conversation.university or ""
+    conversation.scheme = payload.scheme or conversation.scheme or ""
+    conversation.branch = payload.branch or conversation.branch or "General"
+    conversation.academic_year = payload.academic_year or conversation.academic_year or ""
+    conversation.semester = payload.semester or conversation.semester or ""
+    if conversation.title == "New Study Session":
+        conversation.title = payload.message[:35] + ("..." if len(payload.message) > 35 else "")
+    db.flush()
+
+    requested_ids = list(payload.document_ids)
+    if payload.document_id and payload.document_id not in requested_ids:
+        requested_ids.append(payload.document_id)
+    documents = (
+        _replace_conversation_documents(db, conversation, requested_ids)
+        if requested_ids
+        else _conversation_documents(conversation)
+    )
+    conversation.updated_at = datetime.datetime.utcnow()
+    db.commit()
+    return conversation, documents
+
 
 @router.get("/conversations")
 def list_conversations(db: Session = Depends(get_db)):
@@ -25,6 +140,8 @@ def list_conversations(db: Session = Depends(get_db)):
             "title": c.title,
             "document_id": c.document_id,
             "document_name": c.document.filename if c.document else None,
+            "document_ids": [document.id for document in _conversation_documents(c)],
+            "documents": [_serialize_chat_document(document) for document in _conversation_documents(c)],
             "subject": c.subject,
             "class_grade": c.class_grade,
             "education_level": c.education_level,
@@ -68,10 +185,37 @@ def create_conversation(
         semester=semester,
         document_id=document_id
     )
+    if document_id:
+        document = get_scoped_document(
+            db, document_id, education_level=education_level, class_grade=class_grade,
+            university=university, scheme=scheme, branch=branch,
+            academic_year=academic_year, semester=semester, subject=subject,
+        )
+        conv.document = document
+        conv.documents = [document]
     db.add(conv)
     db.commit()
     db.refresh(conv)
-    return conv
+    documents = _conversation_documents(conv)
+    return {
+        "id": conv.id,
+        "title": conv.title,
+        "document_id": conv.document_id,
+        "document_name": conv.document.filename if conv.document else None,
+        "document_ids": [document.id for document in documents],
+        "documents": [_serialize_chat_document(document) for document in documents],
+        "subject": conv.subject,
+        "class_grade": conv.class_grade,
+        "education_level": conv.education_level,
+        "university": conv.university,
+        "scheme": conv.scheme,
+        "branch": conv.branch,
+        "academic_year": conv.academic_year,
+        "semester": conv.semester,
+        "response_style": conv.response_style,
+        "created_at": conv.created_at,
+        "updated_at": conv.updated_at,
+    }
 
 @router.get("/conversations/{conversation_id}")
 def get_conversation(conversation_id: int, db: Session = Depends(get_db)):
@@ -91,6 +235,8 @@ def get_conversation(conversation_id: int, db: Session = Depends(get_db)):
         "title": conv.title,
         "document_id": conv.document_id,
         "document_name": conv.document.filename if conv.document else None,
+        "document_ids": [document.id for document in _conversation_documents(conv)],
+        "documents": [_serialize_chat_document(document) for document in _conversation_documents(conv)],
         "subject": conv.subject,
         "class_grade": conv.class_grade,
         "education_level": conv.education_level,
@@ -116,6 +262,39 @@ def get_conversation(conversation_id: int, db: Session = Depends(get_db)):
         ]
     }
 
+@router.put("/conversations/{conversation_id}/documents")
+def update_conversation_documents(
+    conversation_id: int,
+    payload: ConversationDocumentsUpdate,
+    db: Session = Depends(get_db),
+):
+    conversation = db.query(ChatConversation).filter(ChatConversation.id == conversation_id).first()
+    if not conversation:
+        raise HTTPException(status_code=404, detail="Conversation not found")
+    _update_conversation_context(conversation, payload)
+    documents = _replace_conversation_documents(db, conversation, payload.document_ids)
+    conversation.updated_at = datetime.datetime.utcnow()
+    db.commit()
+    return {
+        "conversation_id": conversation.id,
+        "document_ids": [document.id for document in documents],
+        "documents": [_serialize_chat_document(document) for document in documents],
+    }
+
+@router.patch("/conversations/{conversation_id}")
+def update_conversation_context(
+    conversation_id: int,
+    payload: ConversationContextUpdate,
+    db: Session = Depends(get_db),
+):
+    conversation = db.query(ChatConversation).filter(ChatConversation.id == conversation_id).first()
+    if not conversation:
+        raise HTTPException(status_code=404, detail="Conversation not found")
+    _update_conversation_context(conversation, payload)
+    conversation.updated_at = datetime.datetime.utcnow()
+    db.commit()
+    return {"conversation_id": conversation.id, "subject": conversation.subject, "class_grade": conversation.class_grade}
+
 @router.delete("/conversations/{conversation_id}")
 def delete_conversation(conversation_id: int, db: Session = Depends(get_db)):
     conv = db.query(ChatConversation).filter(ChatConversation.id == conversation_id).first()
@@ -127,6 +306,7 @@ def delete_conversation(conversation_id: int, db: Session = Depends(get_db)):
 
 @router.delete("/conversations")
 def clear_all_conversations(db: Session = Depends(get_db)):
+    db.execute(chat_conversation_documents.delete())
     db.query(ChatMessage).delete()
     db.query(ChatConversation).delete()
     db.commit()
@@ -142,29 +322,7 @@ async def send_chat_message(payload: ChatMessageCreate, db: Session = Depends(ge
     """
     Non-streaming endpoint for sending messages and getting a full structured response.
     """
-    conversation = None
-    if payload.conversation_id:
-        conversation = db.query(ChatConversation).filter(ChatConversation.id == payload.conversation_id).first()
-
-    if not conversation:
-        # Create conversation automatically if not provided
-        title = payload.message[:35] + ("..." if len(payload.message) > 35 else "")
-        conversation = ChatConversation(
-            title=title,
-            subject=payload.subject or "Science",
-            class_grade=payload.class_grade or "Class 10",
-            response_style=payload.response_style or "detailed",
-            education_level=payload.education_level or "School",
-            university=payload.university or "",
-            scheme=payload.scheme or "",
-            branch=payload.branch or "General",
-            academic_year=payload.academic_year or "",
-            semester=payload.semester or "",
-            document_id=payload.document_id
-        )
-        db.add(conversation)
-        db.commit()
-        db.refresh(conversation)
+    conversation, documents = _prepare_conversation(payload, db)
 
     # Save user message
     user_msg = ChatMessage(
@@ -176,30 +334,7 @@ async def send_chat_message(payload: ChatMessageCreate, db: Session = Depends(ge
     db.add(user_msg)
     db.commit()
 
-    # Retrieve RAG context if document attached or specified
-    doc_id = payload.document_id or conversation.document_id
-    context_chunks = []
-    sources = []
-    if doc_id:
-        get_scoped_document(
-            db, doc_id,
-            education_level=payload.education_level or conversation.education_level,
-            class_grade=payload.class_grade or conversation.class_grade,
-            university=payload.university or conversation.university,
-            scheme=payload.scheme or conversation.scheme,
-            branch=payload.branch or conversation.branch,
-            academic_year=payload.academic_year or conversation.academic_year,
-            semester=payload.semester or conversation.semester,
-            subject=payload.subject or conversation.subject,
-        )
-        chunks = rag_service.query_relevant_chunks(payload.message, document_id=doc_id, top_k=4)
-        for c in chunks:
-            context_chunks.append(c)
-            sources.append({
-                "document": c.get("document", "Document"),
-                "page": c.get("page", 1),
-                "snippet": c.get("content", "")[:180] + "..."
-            })
+    context_chunks, sources = _retrieve_document_context(payload.message, documents)
 
     # Fetch recent conversation history
     past_msgs = (
@@ -229,7 +364,8 @@ async def send_chat_message(payload: ChatMessageCreate, db: Session = Depends(ge
         academic_year=payload.academic_year or conversation.academic_year,
         semester=payload.semester or conversation.semester,
         context_chunks=context_chunks,
-        chat_history=history
+        chat_history=history,
+        document_selected=bool(documents),
     )
 
     # Generate response
@@ -239,7 +375,8 @@ async def send_chat_message(payload: ChatMessageCreate, db: Session = Depends(ge
         model=selected_model,
         url=ollama_url,
         response_style=payload.response_style or conversation.response_style,
-        document_context=bool(context_chunks)
+        document_context=bool(documents),
+        has_relevant_excerpts=bool(context_chunks),
     ):
         response_tokens.append(token)
 
@@ -274,28 +411,7 @@ async def stream_chat_message(payload: ChatMessageCreate, db: Session = Depends(
     """
     Server-Sent Events (SSE) streaming endpoint for real-time typing animation.
     """
-    conversation = None
-    if payload.conversation_id:
-        conversation = db.query(ChatConversation).filter(ChatConversation.id == payload.conversation_id).first()
-
-    if not conversation:
-        title = payload.message[:35] + ("..." if len(payload.message) > 35 else "")
-        conversation = ChatConversation(
-            title=title,
-            subject=payload.subject or "Science",
-            class_grade=payload.class_grade or "Class 10",
-            response_style=payload.response_style or "detailed",
-            education_level=payload.education_level or "School",
-            university=payload.university or "",
-            scheme=payload.scheme or "",
-            branch=payload.branch or "General",
-            academic_year=payload.academic_year or "",
-            semester=payload.semester or "",
-            document_id=payload.document_id
-        )
-        db.add(conversation)
-        db.commit()
-        db.refresh(conversation)
+    conversation, documents = _prepare_conversation(payload, db)
 
     conv_id = conversation.id
 
@@ -309,30 +425,7 @@ async def stream_chat_message(payload: ChatMessageCreate, db: Session = Depends(
     db.add(user_msg)
     db.commit()
 
-    # Retrieve RAG context if document attached
-    doc_id = payload.document_id or conversation.document_id
-    context_chunks = []
-    sources = []
-    if doc_id:
-        get_scoped_document(
-            db, doc_id,
-            education_level=payload.education_level or conversation.education_level,
-            class_grade=payload.class_grade or conversation.class_grade,
-            university=payload.university or conversation.university,
-            scheme=payload.scheme or conversation.scheme,
-            branch=payload.branch or conversation.branch,
-            academic_year=payload.academic_year or conversation.academic_year,
-            semester=payload.semester or conversation.semester,
-            subject=payload.subject or conversation.subject,
-        )
-        chunks = rag_service.query_relevant_chunks(payload.message, document_id=doc_id, top_k=4)
-        for c in chunks:
-            context_chunks.append(c)
-            sources.append({
-                "document": c.get("document", "Document"),
-                "page": c.get("page", 1),
-                "snippet": c.get("content", "")[:180] + "..."
-            })
+    context_chunks, sources = _retrieve_document_context(payload.message, documents)
 
     past_msgs = (
         db.query(ChatMessage)
@@ -359,7 +452,8 @@ async def stream_chat_message(payload: ChatMessageCreate, db: Session = Depends(
         academic_year=payload.academic_year or conversation.academic_year,
         semester=payload.semester or conversation.semester,
         context_chunks=context_chunks,
-        chat_history=history
+        chat_history=history,
+        document_selected=bool(documents),
     )
 
     async def event_generator():
@@ -372,7 +466,8 @@ async def stream_chat_message(payload: ChatMessageCreate, db: Session = Depends(
             model=selected_model,
             url=ollama_url,
             response_style=payload.response_style or conversation.response_style,
-            document_context=bool(context_chunks)
+            document_context=bool(documents),
+            has_relevant_excerpts=bool(context_chunks),
         ):
             full_tokens.append(token)
             yield f"data: {json.dumps({'event': 'token', 'text': token})}\n\n"

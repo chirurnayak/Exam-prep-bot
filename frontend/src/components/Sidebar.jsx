@@ -3,26 +3,20 @@ import { NavLink } from 'react-router-dom';
 import {
   LayoutDashboard,
   MessageSquare,
-  FileText,
   HelpCircle,
   History,
   Settings,
   GraduationCap,
   Sparkles,
-  BookOpen,
-  CalendarDays,
-  ClipboardCheck
+  BookOpen
 } from 'lucide-react';
 
 export default function Sidebar({ mobileOpen, setMobileOpen, studentInfo }) {
   const navItems = [
     { name: 'Dashboard', path: '/', icon: LayoutDashboard },
     { name: 'AI Chatbot', path: '/chat', icon: MessageSquare, highlight: true },
-    { name: 'My Study Materials', path: '/materials', icon: FileText },
     { name: 'Quiz Generator', path: '/quiz-generator', icon: HelpCircle },
     { name: 'Quiz History', path: '/quiz-history', icon: History },
-    { name: 'Study Planner', path: '/planner', icon: ClipboardCheck },
-    { name: 'Timetable', path: '/timetable', icon: CalendarDays },
     { name: 'Settings', path: '/settings', icon: Settings },
   ];
 

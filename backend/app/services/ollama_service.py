@@ -54,7 +54,8 @@ class OllamaService:
         academic_year: str = "",
         semester: str = "",
         context_chunks: Optional[List[Dict[str, Any]]] = None,
-        chat_history: Optional[List[Dict[str, str]]] = None
+        chat_history: Optional[List[Dict[str, str]]] = None,
+        document_selected: bool = False,
     ) -> str:
         system_intro = BASE_SYSTEM_PROMPT.format(class_grade=class_grade, subject=subject)
         academic_context = (
@@ -64,8 +65,13 @@ class OllamaService:
         )
         style_instruction = RESPONSE_STYLE_GUIDES.get(response_style.lower(), RESPONSE_STYLE_GUIDES["detailed"])
         curriculum_guard = ""
-        if education_level == "Engineering" and not context_chunks:
+        if document_selected and not context_chunks:
             curriculum_guard = """
+Uploaded-material guard: A study document is selected, but no relevant excerpts were retrieved for this question.
+Clearly say that the selected material did not provide enough information. Do not answer as if the material supports a claim, and do not replace it with unrelated general knowledge.
+"""
+        if education_level == "Engineering" and not context_chunks:
+            curriculum_guard += """
 VTU curriculum safety: No verified VTU syllabus or selected study-material excerpts are available in this request.
 Do not invent VTU course names, codes, scheme details, module topics, or exam patterns. If asked for VTU-specific facts, say the verified information is unavailable. You may explain a general academic concept only if you clearly label it as general and not verified against VTU.
 """
@@ -111,7 +117,8 @@ ExamMate AI Tutor Answer:"""
         model: Optional[str] = None,
         url: Optional[str] = None,
         response_style: Optional[str] = None,
-        document_context: bool = False
+        document_context: bool = False,
+        has_relevant_excerpts: bool = False,
     ) -> AsyncGenerator[str, None]:
         target_url = (url or self.base_url).rstrip("/")
         model_name = model or self.default_model
@@ -171,7 +178,10 @@ ExamMate AI Tutor Answer:"""
                 logger.warning(f"Ollama streaming failed: {e}. Falling back to tutor engine.")
 
         if document_context:
-            yield "I found relevant excerpts in your selected study material, but the local Ollama model is unavailable. I can't produce a reliable document-grounded answer right now. Please start Ollama and try again."
+            if has_relevant_excerpts:
+                yield "I found relevant excerpts in your selected study material, but the local Ollama model is unavailable. I can't produce a reliable document-grounded answer right now. Please start Ollama and try again."
+            else:
+                yield "I couldn't retrieve supporting text from the selected study material, and the local Ollama model is unavailable. I can't provide a reliable answer based on that document right now. Please check the document text and start Ollama before trying again."
             return
 
         # Built-in educational tutor fallback if Ollama is offline

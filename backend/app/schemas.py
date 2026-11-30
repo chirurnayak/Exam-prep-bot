@@ -59,6 +59,7 @@ class ChatMessageCreate(BaseModel):
     message: str
     conversation_id: Optional[int] = None
     document_id: Optional[int] = None
+    document_ids: List[int] = Field(default_factory=list)
     subject: Optional[str] = "General"
     class_grade: Optional[str] = "Class 10"
     response_style: Optional[str] = "detailed" # simple, detailed, 2-mark, 5-mark, 10-mark, point-wise, examples
@@ -68,6 +69,20 @@ class ChatMessageCreate(BaseModel):
     branch: Optional[str] = "General"
     academic_year: Optional[str] = ""
     semester: Optional[str] = ""
+
+class ConversationContextUpdate(BaseModel):
+    subject: Optional[str] = None
+    class_grade: Optional[str] = None
+    response_style: Optional[str] = None
+    education_level: Optional[str] = None
+    university: Optional[str] = None
+    scheme: Optional[str] = None
+    branch: Optional[str] = None
+    academic_year: Optional[str] = None
+    semester: Optional[str] = None
+
+class ConversationDocumentsUpdate(ConversationContextUpdate):
+    document_ids: List[int] = Field(default_factory=list)
 
 class ChatMessageResponse(BaseModel):
     id: int

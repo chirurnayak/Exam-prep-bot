@@ -1,15 +1,12 @@
 import React, { useState, useEffect } from 'react';
-import { BrowserRouter as Router, Routes, Route, useLocation } from 'react-router-dom';
+import { BrowserRouter as Router, Routes, Route, Navigate, useLocation } from 'react-router-dom';
 import Sidebar from './components/Sidebar';
 import Header from './components/Header';
 import Dashboard from './pages/Dashboard';
 import Chatbot from './pages/Chatbot';
-import StudyMaterials from './pages/StudyMaterials';
 import QuizGenerator from './pages/QuizGenerator';
 import QuizHistory from './pages/QuizHistory';
 import Settings from './pages/Settings';
-import StudyPlanner from './pages/StudyPlanner';
-import Timetable from './pages/Timetable';
 import { settingsApi } from './api/client';
 
 function AppContent() {
@@ -69,11 +66,6 @@ function AppContent() {
           title: 'AI Exam Tutor Chatbot',
           subtitle: 'Ask academic questions, request 2-mark/5-mark answers & learn from PDFs',
         };
-      case '/materials':
-        return {
-          title: 'My Study Materials',
-          subtitle: 'Upload, manage, and index PDF textbooks with ChromaDB',
-        };
       case '/quiz-generator':
         return {
           title: 'AI Quiz Generator',
@@ -89,10 +81,6 @@ function AppContent() {
           title: 'System & Profile Settings',
           subtitle: 'Configure local Ollama connection, student grade, and defaults',
         };
-      case '/planner':
-        return { title: 'AI Study Planner', subtitle: 'Personalized exam preparation and adaptive study tasks' };
-      case '/timetable':
-        return { title: 'Weekly Timetable', subtitle: 'Plan, reschedule, and complete study sessions' };
       default:
         return {
           title: 'ExamMate AI',
@@ -137,7 +125,6 @@ function AppContent() {
               path="/chat"
               element={<Chatbot studentInfo={studentInfo} />}
             />
-            <Route path="/materials" element={<StudyMaterials studentInfo={studentInfo} />} />
             <Route
               path="/quiz-generator"
               element={<QuizGenerator studentInfo={studentInfo} />}
@@ -153,8 +140,10 @@ function AppContent() {
                 />
               }
             />
-            <Route path="/planner" element={<StudyPlanner studentInfo={studentInfo} />} />
-            <Route path="/timetable" element={<Timetable />} />
+            <Route path="/materials" element={<Navigate to="/chat" replace />} />
+            <Route path="/planner" element={<Navigate to="/chat" replace />} />
+            <Route path="/timetable" element={<Navigate to="/chat" replace />} />
+            <Route path="*" element={<Navigate to="/" replace />} />
           </Routes>
         </main>
       </div>
