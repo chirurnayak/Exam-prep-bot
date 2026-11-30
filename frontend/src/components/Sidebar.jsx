@@ -107,7 +107,11 @@ export default function Sidebar({ mobileOpen, setMobileOpen, studentInfo }) {
               </p>
               <p className="text-[11px] text-white/55 truncate flex items-center gap-1">
                 <BookOpen className="w-3 h-3 text-white/50" />
-                {studentInfo?.target_class || 'Class 10'} • {studentInfo?.favorite_subject || 'Science'}
+                {studentInfo?.target_class || 'Class 10'} • {
+                  studentInfo?.education_level === 'Engineering'
+                    ? 'Engineering'
+                    : studentInfo?.favorite_subject || 'Science'
+                }
               </p>
             </div>
           </div>

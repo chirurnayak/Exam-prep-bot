@@ -66,7 +66,7 @@ function AppContent() {
       case '/':
         return {
           title: 'Academic Dashboard',
-          subtitle: 'Welcome to ExamMate AI – School Examination Assistant',
+          subtitle: 'Welcome to ExamMate AI – Examination Assistant',
         };
       case '/chat':
         return {
@@ -91,7 +91,7 @@ function AppContent() {
       default:
         return {
           title: 'ExamMate AI',
-          subtitle: 'School Examination Assistant',
+          subtitle: 'Examination Assistant',
         };
     }
   };
