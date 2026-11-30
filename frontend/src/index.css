@@ -2,9 +2,45 @@
 @tailwind components;
 @tailwind utilities;
 
+:root {
+  --color-deep-teal: #123B3A;
+  --color-dark-emerald: #176B5B;
+  --color-soft-emerald: #2E8B75;
+  --color-main-background: #F7F5EF;
+  --color-card-background: #FFFFFF;
+  --color-secondary-background: #E5EEE8;
+  --color-champagne-gold: #D6B66B;
+  --color-light-gold: #F3E8CB;
+  --color-primary-text: #263238;
+  --color-secondary-text: #64748B;
+  --color-muted-text: #94A3A0;
+  --color-default-border: #DCE5DF;
+  --color-strong-border: #B9CBC1;
+}
+
 @layer base {
   body {
     @apply bg-slate-50 text-slate-800 font-sans selection:bg-brand-100 selection:text-brand-900;
+  }
+
+  button,
+  a,
+  input,
+  select,
+  textarea,
+  summary {
+    transition-duration: 150ms;
+  }
+
+  :focus-visible {
+    outline: 2px solid var(--color-soft-emerald);
+    outline-offset: 2px;
+  }
+
+  input,
+  select,
+  textarea {
+    accent-color: var(--color-dark-emerald);
   }
 }
 
@@ -17,11 +53,11 @@
   background: transparent;
 }
 ::-webkit-scrollbar-thumb {
-  background: #cbd5e1;
+  background: var(--color-strong-border);
   border-radius: 9999px;
 }
 ::-webkit-scrollbar-thumb:hover {
-  background: #94a3b8;
+  background: var(--color-muted-text);
 }
 
 /* Typing pulse animation */

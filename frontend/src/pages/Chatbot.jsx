@@ -518,7 +518,7 @@ export default function Chatbot({ studentInfo }) {
                           checked={attachedDocuments.some((item) => item.id === document.id)}
                           onChange={() => handleToggleDocument(document)}
                           disabled={uploadingFiles || loading}
-                          className="mt-0.5 accent-indigo-600"
+                          className="mt-0.5 accent-brand-600"
                         />
                         <span className="min-w-0">
                           <span className="block truncate text-xs font-medium text-slate-700">{document.filename}</span>
@@ -563,7 +563,7 @@ export default function Chatbot({ studentInfo }) {
         <div className="flex-1 overflow-y-auto p-4 sm:p-6 space-y-5">
           {messages.length === 0 ? (
             <div className="h-full flex flex-col items-center justify-center max-w-lg mx-auto text-center py-10">
-              <div className="w-16 h-16 rounded-2xl bg-gradient-to-tr from-brand-600 to-purpleBrand-600 text-white flex items-center justify-center shadow-lg shadow-brand-500/25 mb-4">
+              <div className="w-16 h-16 rounded-2xl bg-gradient-to-br from-brand-700 to-brand-500 text-white flex items-center justify-center shadow-md shadow-brand-500/20 mb-4">
                 <GraduationCap className="w-9 h-9" />
               </div>
               <h3 className="text-lg font-bold text-slate-900">
@@ -607,7 +607,7 @@ export default function Chatbot({ studentInfo }) {
                   className={`w-8 h-8 rounded-xl flex items-center justify-center shrink-0 text-white shadow-xs ${
                     msg.sender === 'user'
                       ? 'bg-slate-700'
-                      : 'bg-gradient-to-tr from-brand-600 to-purpleBrand-600'
+                      : 'bg-gradient-to-br from-brand-700 to-brand-500'
                   }`}
                 >
                   {msg.sender === 'user' ? <User className="w-4 h-4" /> : <Bot className="w-4 h-4" />}
@@ -617,7 +617,7 @@ export default function Chatbot({ studentInfo }) {
                 <div
                   className={`rounded-2xl p-4 shadow-xs text-sm ${
                     msg.sender === 'user'
-                      ? 'bg-brand-600 text-white rounded-tr-xs'
+                      ? 'bg-brand-50 text-brand-900 border border-brand-100 rounded-tr-xs'
                       : 'bg-white border border-slate-200/80 text-slate-800 rounded-tl-xs'
                   }`}
                 >
@@ -678,7 +678,7 @@ export default function Chatbot({ studentInfo }) {
           {/* Loading indicator */}
           {loading && (
             <div className="flex gap-3 max-w-xl mr-auto">
-              <div className="w-8 h-8 rounded-xl bg-gradient-to-tr from-brand-600 to-purpleBrand-600 flex items-center justify-center text-white shrink-0 shadow-xs">
+              <div className="w-8 h-8 rounded-xl bg-gradient-to-br from-brand-700 to-brand-500 flex items-center justify-center text-white shrink-0 shadow-xs">
                 <Bot className="w-4 h-4" />
               </div>
               <div className="bg-white border border-slate-200/80 rounded-2xl rounded-tl-xs p-4 shadow-xs flex items-center gap-2">
@@ -774,7 +774,7 @@ export default function Chatbot({ studentInfo }) {
                   {selectedStyle.toUpperCase()}
                 </span>
                 {attachedDocuments.length > 0 && (
-                  <span className="text-[11px] bg-blue-50 text-brand-700 px-2 py-0.5 rounded">
+                  <span className="text-[11px] bg-secondary-surface text-brand-700 px-2 py-0.5 rounded">
                     RAG Active
                   </span>
                 )}

@@ -291,7 +291,7 @@ export default function Settings({ onUpdateStudentInfo, ollamaStatus, onRefreshS
         {/* Ollama Configuration Card */}
         <div className="bg-white rounded-2xl border border-slate-200/80 shadow-xs p-6 space-y-4">
           <h3 className="text-sm font-bold text-slate-900 flex items-center gap-2 border-b border-slate-100 pb-3">
-            <Cpu className="w-4 h-4 text-purpleBrand-600" />
+            <Cpu className="w-4 h-4 text-brand-600" />
             Local Ollama AI Engine Configuration
           </h3>
 
@@ -356,13 +356,13 @@ export default function Settings({ onUpdateStudentInfo, ollamaStatus, onRefreshS
               className={`p-3 rounded-xl text-xs flex items-start gap-2.5 ${
                 testResult.connected
                   ? 'bg-emerald-50 text-emerald-800 border border-emerald-200'
-                  : 'bg-amber-50 text-amber-800 border border-amber-200'
+                  : 'bg-light-gold text-deep-teal border border-champagne'
               }`}
             >
               {testResult.connected ? (
                 <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0 mt-0.5" />
               ) : (
-                <AlertCircle className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />
+                <AlertCircle className="w-4 h-4 text-deep-teal shrink-0 mt-0.5" />
               )}
               <div>
                 <strong className="font-semibold block">

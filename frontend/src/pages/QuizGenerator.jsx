@@ -271,7 +271,7 @@ export default function QuizGenerator({ studentInfo }) {
                       checked={selectedDocumentIds.includes(document.id)}
                       onChange={() => toggleDocument(document.id)}
                       disabled={uploadingFiles || generating}
-                      className="accent-indigo-600"
+                      className="accent-brand-600"
                     />
                     <FileText className="w-4 h-4 shrink-0 text-brand-600" />
                     <span className="min-w-0 flex-1 truncate text-xs font-medium text-slate-700">{document.filename}</span>
@@ -303,7 +303,7 @@ export default function QuizGenerator({ studentInfo }) {
               <button
                 type="submit"
                 disabled={generating || uploadingFiles || selectedDocumentIds.length === 0 || !Number.isInteger(Number(questionCount)) || Number(questionCount) < 1 || Number(questionCount) > 30}
-                className="px-6 py-2.5 rounded-xl bg-gradient-to-r from-brand-600 to-purpleBrand-600 hover:opacity-95 disabled:opacity-40 text-white font-semibold text-xs shadow-md shadow-brand-500/20 transition-all flex items-center gap-2"
+                className="px-6 py-2.5 rounded-xl bg-gradient-to-r from-brand-600 to-brand-500 hover:opacity-95 disabled:opacity-40 text-white font-semibold text-xs shadow-sm shadow-brand-500/20 transition-all flex items-center gap-2"
               >
                 {generating ? (
                   <>

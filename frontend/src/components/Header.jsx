@@ -26,7 +26,7 @@ export default function Header({ title, subtitle, onToggleMobile, ollamaStatus, 
           className={`flex items-center gap-2 px-3 py-1.5 rounded-full text-xs font-medium border transition-all ${
             isConnected
               ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
-              : 'bg-amber-50 text-amber-800 border-amber-200'
+              : 'bg-light-gold text-deep-teal border-champagne'
           }`}
           title={ollamaStatus?.message || 'Ollama connection status'}
         >
@@ -44,7 +44,7 @@ export default function Header({ title, subtitle, onToggleMobile, ollamaStatus, 
           {isConnected ? (
             <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600" />
           ) : (
-            <AlertCircle className="w-3.5 h-3.5 text-amber-600" />
+            <AlertCircle className="w-3.5 h-3.5 text-deep-teal" />
           )}
         </div>
 

@@ -44,25 +44,25 @@ export default function Dashboard({ studentInfo, ollamaStatus }) {
   return (
     <div className="space-y-6 max-w-7xl mx-auto">
       {/* Welcome Banner */}
-      <div className="relative overflow-hidden rounded-3xl bg-gradient-to-r from-brand-600 via-brand-700 to-purpleBrand-700 text-white p-6 sm:p-8 shadow-xl shadow-brand-500/15">
+      <div className="relative overflow-hidden rounded-3xl bg-gradient-to-br from-brand-700 via-brand-600 to-brand-500 text-white p-6 sm:p-8 shadow-lg shadow-brand-700/15">
         <div className="absolute right-0 top-0 bottom-0 w-1/3 bg-white/5 blur-3xl pointer-events-none" />
         <div className="relative z-10 max-w-2xl">
           <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-white/15 backdrop-blur-md text-xs font-semibold text-white mb-3">
-            <Sparkles className="w-3.5 h-3.5 text-brand-200" />
+            <Sparkles className="w-3.5 h-3.5 text-champagne" />
             AI-Powered Academic Exam Assistant
           </div>
           <h2 className="text-2xl sm:text-3xl font-extrabold tracking-tight">
             Welcome back, {studentName}! 👋
           </h2>
-          <p className="mt-2 text-brand-100 text-sm sm:text-base leading-relaxed">
-            Ready to prepare for your <strong>{targetClass}</strong> examinations? Ask questions, study from your uploaded textbook PDFs, or test your readiness with AI-generated quizzes.
+          <p className="mt-2 text-white/80 text-sm sm:text-base leading-relaxed">
+            Ready to prepare for your examinations? Ask questions, study from your uploaded textbook PDFs, or test your readiness with AI-generated quizzes.
           </p>
           <div className="mt-6 flex flex-wrap items-center gap-3">
             <button
               onClick={() => navigate('/chat')}
-              className="px-4 py-2.5 rounded-xl bg-white text-brand-700 font-semibold text-sm hover:bg-brand-50 transition-all shadow-md flex items-center gap-2"
+              className="px-4 py-2.5 rounded-xl bg-white text-deep-teal font-semibold text-sm hover:bg-light-gold transition-all shadow-sm flex items-center gap-2"
             >
-              <MessageSquare className="w-4 h-4 text-brand-600" />
+              <MessageSquare className="w-4 h-4 text-dark-emerald" />
               Ask AI Tutor
             </button>
             <button
@@ -91,7 +91,7 @@ export default function Dashboard({ studentInfo, ollamaStatus }) {
             <span className="text-xs font-semibold text-slate-400 uppercase tracking-wider">
               Study Materials
             </span>
-            <div className="w-10 h-10 rounded-xl bg-blue-50 text-brand-600 flex items-center justify-center">
+            <div className="w-10 h-10 rounded-xl bg-secondary-surface text-dark-emerald flex items-center justify-center">
               <FileText className="w-5 h-5" />
             </div>
           </div>
@@ -117,7 +117,7 @@ export default function Dashboard({ studentInfo, ollamaStatus }) {
             <span className="text-xs font-semibold text-slate-400 uppercase tracking-wider">
               Questions Answered
             </span>
-            <div className="w-10 h-10 rounded-xl bg-purple-50 text-purpleBrand-600 flex items-center justify-center">
+            <div className="w-10 h-10 rounded-xl bg-secondary-surface text-dark-emerald flex items-center justify-center">
               <MessageSquare className="w-5 h-5" />
             </div>
           </div>
@@ -131,7 +131,7 @@ export default function Dashboard({ studentInfo, ollamaStatus }) {
           </div>
           <button
             onClick={() => navigate('/chat')}
-            className="mt-4 text-xs font-semibold text-purpleBrand-600 hover:text-purpleBrand-700 flex items-center gap-1 group"
+            className="mt-4 text-xs font-semibold text-brand-600 hover:text-brand-700 flex items-center gap-1 group"
           >
             Open chatbot
             <ArrowRight className="w-3.5 h-3.5 group-hover:translate-x-0.5 transition-transform" />
@@ -170,12 +170,12 @@ export default function Dashboard({ studentInfo, ollamaStatus }) {
       <div className={`p-4 sm:p-5 rounded-2xl border ${
         ollamaStatus?.connected
           ? 'bg-emerald-50/50 border-emerald-200'
-          : 'bg-amber-50/50 border-amber-200'
+          : 'bg-light-gold/50 border-champagne/50'
       }`}>
         <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
           <div className="flex items-start gap-3">
             <div className={`p-2.5 rounded-xl ${
-              ollamaStatus?.connected ? 'bg-emerald-100 text-emerald-700' : 'bg-amber-100 text-amber-800'
+              ollamaStatus?.connected ? 'bg-emerald-100 text-emerald-700' : 'bg-light-gold text-deep-teal'
             }`}>
               <Cpu className="w-6 h-6" />
             </div>
@@ -185,7 +185,7 @@ export default function Dashboard({ studentInfo, ollamaStatus }) {
                   {ollamaStatus?.connected ? 'Ollama Local AI Engine Active' : 'Ollama Offline – Local Demo Mode'}
                 </h4>
                 <span className={`px-2 py-0.5 rounded-full text-[10px] font-semibold ${
-                  ollamaStatus?.connected ? 'bg-emerald-200 text-emerald-800' : 'bg-amber-200 text-amber-900'
+                  ollamaStatus?.connected ? 'bg-emerald-200 text-emerald-800' : 'bg-champagne/50 text-deep-teal'
                 }`}>
                   {ollamaStatus?.connected ? 'Connected' : 'Standalone'}
                 </span>
@@ -306,7 +306,7 @@ export default function Dashboard({ studentInfo, ollamaStatus }) {
                       q.percentage >= 80
                         ? 'bg-emerald-100 text-emerald-700'
                         : q.percentage >= 50
-                        ? 'bg-blue-100 text-brand-700'
+                        ? 'bg-secondary-surface text-brand-700'
                         : 'bg-rose-100 text-rose-700'
                     }`}>
                       {q.score}/{q.total_marks} ({q.percentage}%)
@@ -336,7 +336,7 @@ export default function Dashboard({ studentInfo, ollamaStatus }) {
           onClick={() => navigate('/chat')}
           title="Chat with AI Tutor"
           aria-label="Chat with AI Tutor"
-          className="group fixed bottom-6 right-6 z-30 w-14 h-14 rounded-full bg-gradient-to-tr from-brand-600 to-purpleBrand-600 text-white shadow-xl shadow-brand-700/30 flex items-center justify-center transition-transform hover:scale-105 active:scale-95 focus:outline-none focus:ring-4 focus:ring-brand-300"
+          className="group fixed bottom-6 right-6 z-30 w-14 h-14 rounded-full bg-gradient-to-br from-brand-600 to-brand-500 text-white shadow-lg shadow-brand-700/25 flex items-center justify-center transition-transform hover:scale-105 active:scale-95 focus:outline-none focus:ring-4 focus:ring-brand-300"
         >
           <MessageCircle className="w-6 h-6" />
           <span className="absolute right-full mr-3 whitespace-nowrap rounded-lg bg-slate-900 px-3 py-2 text-xs font-semibold text-white opacity-0 transition-opacity group-hover:opacity-100 pointer-events-none">
