@@ -7,8 +7,6 @@ class SettingsBase(BaseModel):
     student_name: str = "Student"
     target_class: str = "Class 10"
     favorite_subject: str = "Science"
-    ollama_url: str = "http://localhost:11434"
-    selected_model: str = "qwen2.5:3b"
     default_response_style: str = "detailed"
     education_level: str = "School"
     university: str = ""
@@ -56,10 +54,10 @@ class MessageSource(BaseModel):
     snippet: str
 
 class ChatMessageCreate(BaseModel):
-    message: str
+    message: str = Field(min_length=1, max_length=10000)
     conversation_id: Optional[int] = None
     document_id: Optional[int] = None
-    document_ids: List[int] = Field(default_factory=list)
+    document_ids: List[int] = Field(default_factory=list, max_length=10)
     subject: Optional[str] = None
     class_grade: Optional[str] = None
     response_style: Optional[str] = "detailed" # simple, detailed, 2-mark, 5-mark, 10-mark, point-wise, examples
@@ -82,7 +80,7 @@ class ConversationContextUpdate(BaseModel):
     semester: Optional[str] = None
 
 class ConversationDocumentsUpdate(ConversationContextUpdate):
-    document_ids: List[int] = Field(default_factory=list)
+    document_ids: List[int] = Field(default_factory=list, max_length=10)
 
 class ChatMessageResponse(BaseModel):
     id: int
@@ -190,4 +188,4 @@ class DashboardStatsResponse(BaseModel):
     recent_conversations: List[ChatConversationResponse]
     recent_quiz_results: List[Any]
     current_settings: SettingsBase
-    ollama_status: Dict[str, Any]
+    gemini_status: Dict[str, Any]

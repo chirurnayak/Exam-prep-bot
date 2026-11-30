@@ -47,8 +47,7 @@ export const quizApi = {
 export const settingsApi = {
   get: () => api.get('/settings/'),
   update: (payload) => api.post('/settings/', payload),
-  testOllama: (ollamaUrl) => api.post('/settings/test-ollama', { ollama_url: ollamaUrl }),
-  getModels: (url) => api.get('/settings/models', { params: { url } }),
+  testGemini: () => api.post('/settings/test-gemini'),
 };
 
 export default api;

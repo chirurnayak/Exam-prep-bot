@@ -6,9 +6,9 @@ from fastapi.responses import StreamingResponse
 from sqlalchemy.orm import Session
 from sqlalchemy import desc
 from app.database import get_db
-from app.models import ChatConversation, ChatMessage, StudentSetting, chat_conversation_documents
+from app.models import ChatConversation, ChatMessage, chat_conversation_documents
 from app.schemas import ChatMessageCreate, ConversationContextUpdate, ConversationDocumentsUpdate
-from app.services.ollama_service import ollama_service
+from app.services.gemini_service import GeminiServiceError, gemini_service
 from app.services.rag_service import rag_service
 from app.models import Document
 from app.services.tutor_prompts import SUGGESTED_QUESTIONS_BY_SUBJECT
@@ -79,6 +79,23 @@ def _retrieve_document_context(message: str, documents):
                 "snippet": chunk.get("content", "")[:180] + "...",
             })
     return context_chunks, sources
+
+
+def _recent_chat_history(db: Session, conversation_id: int, current_message_id: int):
+    messages = (
+        db.query(ChatMessage)
+        .filter(
+            ChatMessage.conversation_id == conversation_id,
+            ChatMessage.id != current_message_id,
+        )
+        .order_by(desc(ChatMessage.created_at))
+        .limit(8)
+        .all()
+    )
+    return [
+        {"role": message.sender, "content": message.content}
+        for message in reversed(messages)
+    ]
 
 
 def _prepare_conversation(payload: ChatMessageCreate, db: Session):
@@ -329,23 +346,9 @@ async def send_chat_message(payload: ChatMessageCreate, db: Session = Depends(ge
 
     context_chunks, sources = _retrieve_document_context(payload.message, documents)
 
-    # Fetch recent conversation history
-    past_msgs = (
-        db.query(ChatMessage)
-        .filter(ChatMessage.conversation_id == conversation.id)
-        .order_by(ChatMessage.created_at.asc())
-        .limit(8)
-        .all()
-    )
-    history = [{"role": m.sender, "content": m.content} for m in past_msgs]
+    history = _recent_chat_history(db, conversation.id, user_msg.id)
 
-    # Get settings for Ollama configuration
-    setting = db.query(StudentSetting).first()
-    ollama_url = setting.ollama_url if setting else "http://localhost:11434"
-    selected_model = setting.selected_model if setting else "qwen2.5:3b"
-
-    # Build prompt
-    prompt = ollama_service.build_prompt(
+    prompt = gemini_service.build_chat_prompt(
         question=payload.message,
         class_grade=payload.class_grade or conversation.class_grade,
         subject=payload.subject or conversation.subject,
@@ -361,19 +364,10 @@ async def send_chat_message(payload: ChatMessageCreate, db: Session = Depends(ge
         document_selected=bool(documents),
     )
 
-    # Generate response
-    response_tokens = []
-    async for token in ollama_service.generate_response_stream(
-        prompt=prompt,
-        model=selected_model,
-        url=ollama_url,
-        response_style=payload.response_style or conversation.response_style,
-        document_context=bool(documents),
-        has_relevant_excerpts=bool(context_chunks),
-    ):
-        response_tokens.append(token)
-
-    full_answer = "".join(response_tokens)
+    try:
+        full_answer = await gemini_service.generate_text(prompt)
+    except GeminiServiceError as exc:
+        raise HTTPException(status_code=503, detail=str(exc)) from exc
 
     # Save assistant message
     asst_msg = ChatMessage(
@@ -420,20 +414,9 @@ async def stream_chat_message(payload: ChatMessageCreate, db: Session = Depends(
 
     context_chunks, sources = _retrieve_document_context(payload.message, documents)
 
-    past_msgs = (
-        db.query(ChatMessage)
-        .filter(ChatMessage.conversation_id == conv_id)
-        .order_by(ChatMessage.created_at.asc())
-        .limit(8)
-        .all()
-    )
-    history = [{"role": m.sender, "content": m.content} for m in past_msgs]
+    history = _recent_chat_history(db, conv_id, user_msg.id)
 
-    setting = db.query(StudentSetting).first()
-    ollama_url = setting.ollama_url if setting else "http://localhost:11434"
-    selected_model = setting.selected_model if setting else "qwen2.5:3b"
-
-    prompt = ollama_service.build_prompt(
+    prompt = gemini_service.build_chat_prompt(
         question=payload.message,
         class_grade=payload.class_grade or conversation.class_grade,
         subject=payload.subject or conversation.subject,
@@ -454,18 +437,18 @@ async def stream_chat_message(payload: ChatMessageCreate, db: Session = Depends(
         yield f"data: {json.dumps({'event': 'meta', 'conversation_id': conv_id, 'sources': sources})}\n\n"
         
         full_tokens = []
-        async for token in ollama_service.generate_response_stream(
-            prompt=prompt,
-            model=selected_model,
-            url=ollama_url,
-            response_style=payload.response_style or conversation.response_style,
-            document_context=bool(documents),
-            has_relevant_excerpts=bool(context_chunks),
-        ):
-            full_tokens.append(token)
-            yield f"data: {json.dumps({'event': 'token', 'text': token})}\n\n"
+        try:
+            async for token in gemini_service.stream_text(prompt):
+                full_tokens.append(token)
+                yield f"data: {json.dumps({'event': 'token', 'text': token})}\n\n"
+        except GeminiServiceError as exc:
+            yield f"data: {json.dumps({'event': 'error', 'message': str(exc)})}\n\n"
+            return
 
         complete_response = "".join(full_tokens)
+        if not complete_response.strip():
+            yield f"data: {json.dumps({'event': 'error', 'message': 'Gemini returned an empty response. Please try again.'})}\n\n"
+            return
 
         # Save to database in a new session
         from app.database import SessionLocal

@@ -321,7 +321,9 @@ export default function Chatbot({ studentInfo }) {
       });
 
       if (!response.ok) {
-        throw new Error('Streaming failed');
+        const errorBody = await response.json().catch(() => ({}));
+        setChatError(errorBody.detail || 'Gemini could not complete the response.');
+        return;
       }
 
       const reader = response.body.getReader();
@@ -377,6 +379,9 @@ export default function Chatbot({ studentInfo }) {
               } else if (data.event === 'done') {
                 setLoading(false);
                 fetchConversations();
+              } else if (data.event === 'error') {
+                setChatError(data.message || 'Gemini could not complete the response.');
+                setMessages((prev) => prev.filter((message) => message.id !== tempAsstId));
               }
             } catch (e) {
               console.error('Error parsing SSE line:', e);
@@ -412,7 +417,7 @@ export default function Chatbot({ studentInfo }) {
         }
       } catch (fallbackErr) {
         console.error(fallbackErr);
-        setChatError(fallbackErr.response?.data?.detail || fallbackErr.message || 'The AI response failed. Check Ollama and try again.');
+        setChatError(fallbackErr.response?.data?.detail || fallbackErr.message || 'The AI response failed. Check the Gemini API configuration and try again.');
       }
     } finally {
       setLoading(false);

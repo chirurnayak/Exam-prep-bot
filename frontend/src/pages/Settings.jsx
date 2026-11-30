@@ -1,15 +1,11 @@
 import React, { useState, useEffect } from 'react';
 import {
-  Settings as SettingsIcon,
   Cpu,
   CheckCircle2,
   AlertCircle,
   RefreshCw,
   Save,
-  BookOpen,
-  Terminal,
-  HelpCircle,
-  Sparkles
+  BookOpen
 } from 'lucide-react';
 import { settingsApi } from '../api/client';
 
@@ -27,12 +23,10 @@ const RESPONSE_STYLES = [
   { id: 'examples', label: 'Examples & Analogies' },
 ];
 
-export default function Settings({ onUpdateStudentInfo, ollamaStatus, onRefreshStatus }) {
+export default function Settings({ onUpdateStudentInfo, geminiStatus, onGeminiStatusChange }) {
   const [studentName, setStudentName] = useState('Student');
   const [targetClass, setTargetClass] = useState('Class 10');
   const [favoriteSubject, setFavoriteSubject] = useState('Science');
-  const [ollamaUrl, setOllamaUrl] = useState('http://localhost:11434');
-  const [selectedModel, setSelectedModel] = useState('qwen2.5:3b');
   const [defaultStyle, setDefaultStyle] = useState('detailed');
   const [educationLevel, setEducationLevel] = useState('School');
   const [university, setUniversity] = useState('');
@@ -43,9 +37,8 @@ export default function Settings({ onUpdateStudentInfo, ollamaStatus, onRefreshS
   const [subjects, setSubjects] = useState([]);
   const [subjectsText, setSubjectsText] = useState('');
 
-  const [testingOllama, setTestingOllama] = useState(false);
+  const [testingGemini, setTestingGemini] = useState(false);
   const [testResult, setTestResult] = useState(null);
-  const [availableModels, setAvailableModels] = useState([]);
   const [saving, setSaving] = useState(false);
   const [saveMessage, setSaveMessage] = useState(null);
 
@@ -60,8 +53,6 @@ export default function Settings({ onUpdateStudentInfo, ollamaStatus, onRefreshS
       setStudentName(d.student_name);
       setTargetClass(d.target_class);
       setFavoriteSubject(d.favorite_subject);
-      setOllamaUrl(d.ollama_url);
-      setSelectedModel(d.selected_model || 'qwen2.5:3b');
       setDefaultStyle(d.default_response_style);
       setEducationLevel(d.education_level || 'School');
       setUniversity(d.university || '');
@@ -71,34 +62,27 @@ export default function Settings({ onUpdateStudentInfo, ollamaStatus, onRefreshS
       setSemester(d.semester || '');
       setSubjects(d.subjects || []);
       setSubjectsText((d.subjects || []).join(', '));
-      if (d.ollama_status?.models) {
-        setAvailableModels(d.ollama_status.models);
-      }
     } catch (err) {
       console.error(err);
     }
   };
 
-  const handleTestOllama = async () => {
-    setTestingOllama(true);
+  const handleTestGemini = async () => {
+    setTestingGemini(true);
     setTestResult(null);
     try {
-      const res = await settingsApi.testOllama(ollamaUrl);
+      const res = await settingsApi.testGemini();
       setTestResult(res.data);
-      if (res.data.models && res.data.models.length > 0) {
-        setAvailableModels(res.data.models);
-        if (!res.data.models.includes(selectedModel)) {
-          setSelectedModel(res.data.models[0]);
-        }
-      }
-      if (onRefreshStatus) onRefreshStatus();
-    } catch (err) {
-      setTestResult({
+      if (onGeminiStatusChange) onGeminiStatusChange(res.data);
+    } catch (error) {
+      const result = {
         connected: false,
-        message: 'Could not connect to Ollama server at this address.',
-      });
+        message: error.response?.data?.detail || error.message || 'Could not test the Gemini API connection.',
+      };
+      setTestResult(result);
+      if (onGeminiStatusChange) onGeminiStatusChange(result);
     } finally {
-      setTestingOllama(false);
+      setTestingGemini(false);
     }
   };
 
@@ -110,8 +94,6 @@ export default function Settings({ onUpdateStudentInfo, ollamaStatus, onRefreshS
       const res = await settingsApi.update({
         student_name: studentName,
         favorite_subject: favoriteSubject,
-        ollama_url: ollamaUrl,
-        selected_model: selectedModel,
         default_response_style: defaultStyle,
         education_level: educationLevel,
         university: educationLevel === 'Engineering' ? 'VTU' : '',
@@ -143,7 +125,7 @@ export default function Settings({ onUpdateStudentInfo, ollamaStatus, onRefreshS
           System & Profile Settings
         </h2>
         <p className="text-xs text-slate-500 mt-1">
-          Customize your school grade, subjects, default answering style, and local Ollama model connection.
+          Customize your academic profile, Gemini AI connection, and default answer style.
         </p>
       </div>
 
@@ -288,121 +270,87 @@ export default function Settings({ onUpdateStudentInfo, ollamaStatus, onRefreshS
           </div>
         </div>
 
-        {/* Ollama Configuration Card */}
+        {/* Gemini Configuration Card */}
         <div className="bg-white rounded-2xl border border-slate-200/80 shadow-xs p-6 space-y-4">
           <h3 className="text-sm font-bold text-slate-900 flex items-center gap-2 border-b border-slate-100 pb-3">
             <Cpu className="w-4 h-4 text-brand-600" />
-            Local Ollama AI Engine Configuration
+            Google Gemini AI Configuration
           </h3>
 
           <p className="text-xs text-slate-500 leading-relaxed">
-            All AI responses run 100% locally and privately through open-source models in Ollama. No student data, questions, or PDFs are sent to external services.
+            ExamMate AI uses Google Gemini for tutoring and PDF-grounded quiz generation. Your API key stays in the backend environment and is never sent to this page.
           </p>
 
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-            <div>
-              <label className="block text-xs font-semibold text-slate-700 mb-1.5">
-                Ollama Server Endpoint URL
-              </label>
-              <div className="flex gap-2">
-                <input
-                  type="text"
-                  value={ollamaUrl}
-                  onChange={(e) => setOllamaUrl(e.target.value)}
-                  placeholder="http://localhost:11434"
-                  className="flex-1 bg-slate-50 border border-slate-200 rounded-xl px-3.5 py-2 text-xs font-mono text-slate-800 focus:bg-white focus:ring-1 focus:ring-brand-500"
-                />
-                <button
-                  type="button"
-                  onClick={handleTestOllama}
-                  disabled={testingOllama}
-                  className="px-3.5 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-semibold transition-colors flex items-center gap-1.5 shrink-0"
-                >
-                  <RefreshCw className={`w-3.5 h-3.5 ${testingOllama ? 'animate-spin' : ''}`} />
-                  Test
-                </button>
-              </div>
+            <div className="rounded-xl bg-slate-50 border border-slate-200 p-3">
+              <span className="block text-[11px] font-semibold uppercase tracking-wide text-slate-500">AI Provider</span>
+              <span className="mt-1 block text-sm font-semibold text-slate-800">Google Gemini</span>
             </div>
-
-            <div>
-              <label className="block text-xs font-semibold text-slate-700 mb-1.5">
-                Select Local Model
-              </label>
-              {availableModels.length > 0 ? (
-                <select
-                  value={selectedModel}
-                  onChange={(e) => setSelectedModel(e.target.value)}
-                  className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 text-xs font-medium text-slate-800 focus:bg-white focus:ring-1 focus:ring-brand-500"
-                >
-                  {availableModels.map((m) => (
-                    <option key={m} value={m}>{m}</option>
-                  ))}
-                </select>
-              ) : (
-                <input
-                  type="text"
-                  value={selectedModel}
-                  onChange={(e) => setSelectedModel(e.target.value)}
-                  placeholder="qwen2.5:3b"
-                  className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3.5 py-2 text-xs font-medium text-slate-800 focus:bg-white focus:ring-1 focus:ring-brand-500"
-                />
-              )}
+            <div className="rounded-xl bg-slate-50 border border-slate-200 p-3">
+              <span className="block text-[11px] font-semibold uppercase tracking-wide text-slate-500">Model</span>
+              <span className="mt-1 block text-sm font-semibold text-slate-800">Gemini Flash</span>
+              <span className="text-[11px] text-slate-500">{geminiStatus?.model || 'Configured by GEMINI_MODEL'}</span>
             </div>
           </div>
 
-          {/* Test connection status result */}
-          {testResult && (
+          <div className="flex flex-wrap items-center gap-3">
+            <span className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-semibold ${
+              (testResult || geminiStatus)?.connected
+                ? 'bg-emerald-50 text-emerald-700'
+                : 'bg-rose-50 text-rose-700'
+            }`}>
+              {(testResult || geminiStatus)?.connected
+                ? <CheckCircle2 className="w-3.5 h-3.5" />
+                : <AlertCircle className="w-3.5 h-3.5" />}
+              API status: {(testResult || geminiStatus)?.connected ? 'Connected' : 'Disconnected'}
+            </span>
+            <button
+              type="button"
+              onClick={handleTestGemini}
+              disabled={testingGemini}
+              className="px-3.5 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 disabled:opacity-60 text-slate-700 text-xs font-semibold transition-colors flex items-center gap-1.5"
+            >
+              <RefreshCw className={`w-3.5 h-3.5 ${testingGemini ? 'animate-spin' : ''}`} />
+              {testingGemini ? 'Testing...' : 'Test Gemini Connection'}
+            </button>
+          </div>
+
+          {(testResult || geminiStatus)?.message && (
             <div
               className={`p-3 rounded-xl text-xs flex items-start gap-2.5 ${
-                testResult.connected
+                (testResult || geminiStatus).connected
                   ? 'bg-emerald-50 text-emerald-800 border border-emerald-200'
-                  : 'bg-light-gold text-deep-teal border border-champagne'
+                  : 'bg-rose-50 text-rose-800 border border-rose-200'
               }`}
             >
-              {testResult.connected ? (
+              {(testResult || geminiStatus).connected ? (
                 <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0 mt-0.5" />
               ) : (
-                <AlertCircle className="w-4 h-4 text-deep-teal shrink-0 mt-0.5" />
+                <AlertCircle className="w-4 h-4 text-rose-600 shrink-0 mt-0.5" />
               )}
               <div>
                 <strong className="font-semibold block">
-                  {testResult.connected ? 'Ollama Connection Successful!' : 'Connection Warning'}
+                  {(testResult || geminiStatus).connected ? 'Gemini connection successful' : 'Gemini connection unavailable'}
                 </strong>
-                <p className="mt-0.5 leading-relaxed">{testResult.message}</p>
-                {testResult.models && testResult.models.length > 0 && (
-                  <p className="mt-1 font-mono text-[11px]">
-                    Available models: {testResult.models.join(', ')}
-                  </p>
-                )}
+                <p className="mt-0.5 leading-relaxed">{(testResult || geminiStatus).message}</p>
               </div>
             </div>
           )}
 
-          {/* How to run Ollama locally guide */}
           <div className="p-4 rounded-xl bg-slate-50 border border-slate-200/80 text-xs space-y-2">
             <h4 className="font-bold text-slate-900 flex items-center gap-1.5">
-              <Terminal className="w-4 h-4 text-brand-600" />
-              How to install and run Ollama locally:
+              <Cpu className="w-4 h-4 text-brand-600" />
+              Configure the Gemini API key on the backend
             </h4>
-            <ol className="list-decimal pl-5 space-y-1 text-slate-600 leading-relaxed">
-              <li>
-                Download and install Ollama from{' '}
-                <a
-                  href="https://ollama.com"
-                  target="_blank"
-                  rel="noreferrer"
-                  className="text-brand-600 font-semibold underline"
-                >
-                  ollama.com
-                </a>
-              </li>
-              <li>Open your terminal and pull a fast open-source model:</li>
-            </ol>
-            <div className="bg-slate-900 text-slate-100 p-2.5 rounded-lg font-mono text-[11px] select-all">
-              ollama run qwen2.5:3b
+            <p className="text-slate-600 leading-relaxed">
+              Add your Google AI Studio API key to <code>backend/.env</code>, then restart the backend. Do not paste the key here or include the file in source control.
+            </p>
+            <div className="bg-slate-900 text-slate-100 p-2.5 rounded-lg font-mono text-[11px]">
+              GEMINI_API_KEY=your_api_key_here<br />
+              GEMINI_MODEL=gemini-3.5-flash-lite
             </div>
             <p className="text-[11px] text-slate-500">
-              Recommended model: <code>qwen2.5:3b</code> (about 2 GB; first startup downloads it).
+              The model is selected on the backend. The API key is never returned to the browser or stored in browser storage.
             </p>
           </div>
         </div>

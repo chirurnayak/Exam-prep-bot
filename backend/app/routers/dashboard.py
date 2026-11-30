@@ -3,12 +3,11 @@ from sqlalchemy.orm import Session
 from sqlalchemy import desc
 from app.database import get_db
 from app.models import Document, ChatMessage, ChatConversation, QuizAttempt, Quiz, StudentSetting
-from app.services.ollama_service import ollama_service
 
 router = APIRouter(prefix="/api/dashboard", tags=["Dashboard"])
 
 @router.get("/stats")
-async def get_dashboard_stats(db: Session = Depends(get_db)):
+def get_dashboard_stats(db: Session = Depends(get_db)):
     total_docs = db.query(Document).count()
     total_questions = db.query(ChatMessage).filter(ChatMessage.sender == "user").count()
     total_quizzes = db.query(QuizAttempt).count()
@@ -69,8 +68,6 @@ async def get_dashboard_stats(db: Session = Depends(get_db)):
         db.commit()
         db.refresh(setting)
 
-    ollama_health = await ollama_service.check_health(setting.ollama_url)
-
     return {
         "total_documents": total_docs,
         "total_questions_asked": total_questions,
@@ -81,9 +78,6 @@ async def get_dashboard_stats(db: Session = Depends(get_db)):
             "student_name": setting.student_name,
             "target_class": setting.target_class,
             "favorite_subject": setting.favorite_subject,
-            "selected_model": setting.selected_model,
-            "ollama_url": setting.ollama_url,
             "default_response_style": setting.default_response_style
         },
-        "ollama_status": ollama_health
     }

@@ -24,8 +24,6 @@ class StudentSetting(Base):
     student_name = Column(String(100), default="Student")
     target_class = Column(String(50), default="Class 10")
     favorite_subject = Column(String(50), default="Science")
-    ollama_url = Column(String(255), default="http://localhost:11434")
-    selected_model = Column(String(100), default="qwen2.5:3b")
     default_response_style = Column(String(50), default="detailed")
     education_level = Column(String(50), default="School")
     university = Column(String(200), default="")

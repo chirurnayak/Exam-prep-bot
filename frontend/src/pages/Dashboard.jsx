@@ -17,7 +17,7 @@ import {
 } from 'lucide-react';
 import { dashboardApi } from '../api/client';
 
-export default function Dashboard({ studentInfo, ollamaStatus }) {
+export default function Dashboard({ studentInfo, geminiStatus }) {
   const navigate = useNavigate();
   const [stats, setStats] = useState(null);
   const [loading, setLoading] = useState(true);
@@ -166,36 +166,32 @@ export default function Dashboard({ studentInfo, ollamaStatus }) {
         </div>
       </div>
 
-      {/* Ollama Local AI Engine Card */}
+      {/* Gemini AI Connection Status */}
       <div className={`p-4 sm:p-5 rounded-2xl border ${
-        ollamaStatus?.connected
+        geminiStatus?.connected
           ? 'bg-emerald-50/50 border-emerald-200'
-          : 'bg-light-gold/50 border-champagne/50'
+          : 'bg-rose-50 border-rose-200'
       }`}>
         <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
           <div className="flex items-start gap-3">
             <div className={`p-2.5 rounded-xl ${
-              ollamaStatus?.connected ? 'bg-emerald-100 text-emerald-700' : 'bg-light-gold text-deep-teal'
+              geminiStatus?.connected ? 'bg-emerald-100 text-emerald-700' : 'bg-rose-100 text-rose-700'
             }`}>
               <Cpu className="w-6 h-6" />
             </div>
             <div>
               <div className="flex items-center gap-2">
                 <h4 className="text-sm font-bold text-slate-900">
-                  {ollamaStatus?.connected ? 'Ollama Local AI Engine Active' : 'Ollama Offline – Local Demo Mode'}
+                  Gemini AI Mode
                 </h4>
                 <span className={`px-2 py-0.5 rounded-full text-[10px] font-semibold ${
-                  ollamaStatus?.connected ? 'bg-emerald-200 text-emerald-800' : 'bg-champagne/50 text-deep-teal'
+                  geminiStatus?.connected ? 'bg-emerald-200 text-emerald-800' : 'bg-rose-100 text-rose-700'
                 }`}>
-                  {ollamaStatus?.connected ? 'Connected' : 'Standalone'}
+                  {geminiStatus?.connected ? 'Connected' : 'Disconnected'}
                 </span>
               </div>
               <p className="text-xs text-slate-600 mt-1">
-                {ollamaStatus?.connected ? (
-                  <>Active Model: <strong>{ollamaStatus?.models?.[0] || 'Ollama Model'}</strong> running 100% private and offline on your machine.</>
-                ) : (
-                  <>ExamMate AI is currently using the built-in pedagogical curriculum engine. To switch to your local Ollama LLM, start Ollama (e.g. <code>ollama run llama3</code>) and check Settings.</>
-                )}
+                {geminiStatus?.message || 'Test the Gemini API connection in Settings to view its status.'}
               </p>
             </div>
           </div>
@@ -203,7 +199,7 @@ export default function Dashboard({ studentInfo, ollamaStatus }) {
             onClick={() => navigate('/settings')}
             className="text-xs font-semibold px-3 py-1.5 rounded-lg bg-white border border-slate-300 text-slate-700 hover:bg-slate-50 transition-colors shrink-0"
           >
-            Configure Engine
+            Gemini Settings
           </button>
         </div>
       </div>

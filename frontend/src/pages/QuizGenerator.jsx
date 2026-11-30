@@ -21,7 +21,7 @@ import {
 } from 'lucide-react';
 import { quizApi, documentsApi } from '../api/client';
 
-const DIFFICULTIES = ['Medium', 'Hard'];
+const DIFFICULTIES = ['Easy', 'Medium', 'Hard'];
 
 export default function QuizGenerator({ studentInfo }) {
   const [searchParams] = useSearchParams();

@@ -4,9 +4,10 @@ from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy.orm import Session
 from sqlalchemy import desc
 from app.database import get_db
-from app.models import Quiz, QuizQuestion, QuizAttempt, StudentSetting, Document, DocumentChunk
+from app.models import Quiz, QuizQuestion, QuizAttempt, Document, DocumentChunk
 from app.schemas import QuizCreateRequest, QuizSubmitRequest
 from app.services.quiz_service import QuizService
+from app.services.gemini_service import GeminiServiceError
 from app.services.rag_service import rag_service
 
 router = APIRouter(prefix="/api/quizzes", tags=["Quiz"])
@@ -129,12 +130,8 @@ def list_quizzes(db: Session = Depends(get_db)):
 
 @router.post("/generate")
 async def generate_quiz(payload: QuizCreateRequest, db: Session = Depends(get_db)):
-    setting = db.query(StudentSetting).first()
-    ollama_url = setting.ollama_url if setting else "http://localhost:11434"
-    selected_model = setting.selected_model if setting else "qwen2.5:3b"
-
-    if payload.difficulty not in {"Medium", "Hard"}:
-        raise HTTPException(status_code=422, detail="Difficulty must be Medium or Hard.")
+    if payload.difficulty not in {"Easy", "Medium", "Hard"}:
+        raise HTTPException(status_code=422, detail="Difficulty must be Easy, Medium, or Hard.")
     document_ids = list(dict.fromkeys(payload.document_ids + ([payload.document_id] if payload.document_id else [])))
     if not document_ids:
         raise HTTPException(status_code=422, detail="Upload and select at least one PDF study material.")
@@ -164,9 +161,9 @@ async def generate_quiz(payload: QuizCreateRequest, db: Session = Depends(get_db
             source_chunks=source_chunks,
             question_type=payload.question_type,
             education_level="Any Level",
-            ollama_url=ollama_url,
-            model_name=selected_model
         )
+    except GeminiServiceError as exc:
+        raise HTTPException(status_code=503, detail=str(exc)) from exc
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc))
 

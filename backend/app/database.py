@@ -1,3 +1,4 @@
+import re
 from sqlalchemy import create_engine
 from sqlalchemy.orm import declarative_base, sessionmaker
 from app.config import DB_PATH
@@ -76,6 +77,41 @@ def run_sqlite_migrations():
                     connection.exec_driver_sql(
                         f"ALTER TABLE {table} ADD COLUMN {column} {definition}"
                     )
+
+        for column in ("ollama_url", "selected_model"):
+            if column in columns("student_settings"):
+                connection.exec_driver_sql(
+                    f"ALTER TABLE student_settings DROP COLUMN {column}"
+                )
+
+        for message_id, content in connection.exec_driver_sql(
+            "SELECT id, content FROM chat_messages "
+            "WHERE sender = 'assistant' AND content LIKE '%Ollama%'"
+        ).all():
+            updated_content = re.sub(
+                r"> [^\r\n]*ExamMate AI Tutor is currently running in local educational mode"
+                r"[^\r\n]*configured in Settings\.\*\s*",
+                "",
+                content,
+                flags=re.IGNORECASE | re.DOTALL,
+            )
+            updated_content = re.sub(
+                r"(?:I found relevant excerpts|I couldn't retrieve supporting text)"
+                r".*?local Ollama model is unavailable\..*?(?:try again\.)",
+                "This saved answer could not be generated because the AI service was unavailable at that time.",
+                updated_content,
+                flags=re.IGNORECASE | re.DOTALL,
+            )
+            updated_content = re.sub(
+                r"\bOllama\b",
+                "AI service",
+                updated_content,
+                flags=re.IGNORECASE,
+            ).strip()
+            connection.exec_driver_sql(
+                "UPDATE chat_messages SET content = ? WHERE id = ?",
+                (updated_content, message_id),
+            )
 
 def get_db():
     db = SessionLocal()

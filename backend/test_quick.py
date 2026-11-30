@@ -71,8 +71,8 @@ for idx, r in enumerate(results):
 assert len(results) > 0, "RAG should return relevant chunks from uploaded document"
 
 print("5. Testing Tutor Prompt Formulation & Citations...")
-from app.services.ollama_service import ollama_service
-prompt = ollama_service.build_prompt(
+from app.services.gemini_service import gemini_service
+prompt = gemini_service.build_chat_prompt(
     question="Explain the events occurring during photosynthesis.",
     class_grade="Class 10",
     subject="Science",

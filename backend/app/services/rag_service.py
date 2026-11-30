@@ -13,11 +13,27 @@ from app.config import CHROMADB_DIR, EMBEDDING_MODEL_NAME
 logger = logging.getLogger(__name__)
 
 class LocalSTEmbeddingFunction:
-    def __init__(self, model):
+    def __init__(self, model, model_name: str = EMBEDDING_MODEL_NAME):
         self.model = model
+        self.model_name = model_name
 
     def __call__(self, input: list) -> list:
         return self.model.encode(input).tolist()
+
+    @staticmethod
+    def name() -> str:
+        return "exammate_local_sentence_transformer"
+
+    @staticmethod
+    def build_from_config(config: Dict[str, Any]):
+        from sentence_transformers import SentenceTransformer
+
+        model_name = config["model_name"]
+        model = SentenceTransformer(model_name, local_files_only=True)
+        return LocalSTEmbeddingFunction(model, model_name)
+
+    def get_config(self) -> Dict[str, Any]:
+        return {"model_name": self.model_name}
 
 class RAGService:
     _instance = None
@@ -58,7 +74,13 @@ class RAGService:
             )
 
             model = self._get_embedding_model()
-            emb_fn = LocalSTEmbeddingFunction(model) if model is not None else None
+            if model is not None:
+                from chromadb.utils.embedding_functions import register_embedding_function
+
+                register_embedding_function(LocalSTEmbeddingFunction)
+                emb_fn = LocalSTEmbeddingFunction(model)
+            else:
+                emb_fn = None
 
             # Create or get collection with local embedding function to prevent external download
             self._collection = self._chroma_client.get_or_create_collection(

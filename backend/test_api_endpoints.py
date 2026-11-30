@@ -65,6 +65,39 @@ async def test_full_pipeline():
         preview_lines = chat_resp["content"][:150].replace("\n", " ")
         print(f"  Preview: \"{preview_lines}...\"")
 
+        conversation_id = chat_resp["conversation_id"]
+        r = await client.get(f"/api/chat/conversations/{conversation_id}")
+        assert r.status_code == 200
+        assert len(r.json()["messages"]) == 2, "The first exchange should appear in chat history."
+        r = await client.post(
+            "/api/chat/send",
+            json={
+                "message": "Give me one brief takeaway from the explanation.",
+                "conversation_id": conversation_id,
+                "document_id": doc_id,
+                "response_style": "simple"
+            }
+        )
+        assert r.status_code == 200, f"Follow-up chat failed: {r.text}"
+        r = await client.get(f"/api/chat/conversations/{conversation_id}")
+        assert r.status_code == 200
+        history_messages = r.json()["messages"]
+        assert [message["sender"] for message in history_messages] == ["user", "assistant", "user", "assistant"]
+        print("✓ Follow-up context and persisted conversation history verified.")
+
+        r = await client.post(
+            "/api/chat/stream",
+            json={
+                "message": "Summarize this material in one sentence.",
+                "conversation_id": conversation_id,
+                "document_id": doc_id,
+                "response_style": "fast"
+            }
+        )
+        assert r.status_code == 200, f"Streaming chat failed: {r.text}"
+        assert '"event": "token"' in r.text and '"event": "done"' in r.text, "The Gemini stream did not complete."
+        print("✓ Gemini SSE streaming response completed.")
+
         print("\n=== 6. Testing Quiz Generation (Grounded in Document) ===")
         r = await client.post(
             "/api/quizzes/generate",
@@ -108,12 +141,16 @@ async def test_full_pipeline():
         assert len(history) > 0
         print(f"✓ Quiz history retrieved: {len(history)} attempts recorded")
 
-        print("\n=== 9. Testing Settings API & Ollama Status Check ===")
+        print("\n=== 9. Testing Settings API & Gemini Status ===")
         r = await client.get("/api/settings/")
         assert r.status_code == 200
         settings_data = r.json()
         print(f"✓ Settings verified: Student='{settings_data['student_name']}', Class='{settings_data['target_class']}'")
-        print(f"  Ollama URL='{settings_data['ollama_url']}', Connected={settings_data['ollama_status']['connected']}")
+        assert settings_data["ai_provider"] == "Google Gemini"
+        assert settings_data["gemini_model"]
+        r = await client.post("/api/settings/test-gemini")
+        assert r.status_code == 200, f"Gemini status failed: {r.text}"
+        print(f"  Gemini connected={r.json()['connected']}: {r.json()['message']}")
 
         print("\n=======================================================")
         print("🎉 ALL END-TO-END PIPELINE TESTS PASSED SUCCESSFULLY! 🎉")

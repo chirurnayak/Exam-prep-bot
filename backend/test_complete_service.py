@@ -10,7 +10,7 @@ from app.models import Document, DocumentChunk, ChatConversation, ChatMessage, Q
 from app.services.pdf_service import PDFService
 from app.services.rag_service import rag_service
 from app.services.quiz_service import QuizService
-from app.services.ollama_service import ollama_service
+from app.services.gemini_service import gemini_service
 
 # Initialize tables
 Base.metadata.create_all(bind=engine)
@@ -92,7 +92,7 @@ async def test_full_application():
 
     # 4. Test Chat & Response Generation with RAG Grounding
     print("\n--- 4. Testing Tutor Prompt Building & Multi-Style Answering ---")
-    prompt = ollama_service.build_prompt(
+    prompt = gemini_service.build_chat_prompt(
         question=query,
         class_grade="Class 10",
         subject="Science",
@@ -102,10 +102,7 @@ async def test_full_application():
     print("✓ Prompt built successfully with verified source citations.")
 
     # Generate response
-    tokens = []
-    async for token in ollama_service.generate_response_stream(prompt):
-        tokens.append(token)
-    full_response = "".join(tokens)
+    full_response = await gemini_service.generate_text(prompt)
     print(f"✓ Response generated ({len(full_response)} chars).")
     print("   Sample Response:")
     for line in full_response.split("\n")[:8]:

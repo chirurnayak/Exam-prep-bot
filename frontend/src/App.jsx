@@ -24,29 +24,36 @@ function AppContent() {
     semester: '',
     subjects: [],
   });
-  const [ollamaStatus, setOllamaStatus] = useState({
+  const [geminiStatus, setGeminiStatus] = useState({
     connected: false,
-    message: 'Checking local engine...',
+    message: 'Checking Gemini API connection...',
   });
 
   const fetchGlobalSettings = async () => {
     try {
-      const res = await settingsApi.get();
+      const [settings, connection] = await Promise.all([
+        settingsApi.get(),
+        settingsApi.testGemini(),
+      ]);
       setStudentInfo({
-        student_name: res.data.student_name,
-        target_class: res.data.target_class,
-        favorite_subject: res.data.favorite_subject,
-        education_level: res.data.education_level,
-        university: res.data.university,
-        scheme: res.data.scheme,
-        branch: res.data.branch,
-        academic_year: res.data.academic_year,
-        semester: res.data.semester,
-        subjects: res.data.subjects,
+        student_name: settings.data.student_name,
+        target_class: settings.data.target_class,
+        favorite_subject: settings.data.favorite_subject,
+        education_level: settings.data.education_level,
+        university: settings.data.university,
+        scheme: settings.data.scheme,
+        branch: settings.data.branch,
+        academic_year: settings.data.academic_year,
+        semester: settings.data.semester,
+        subjects: settings.data.subjects,
       });
-      setOllamaStatus(res.data.ollama_status || { connected: false });
+      setGeminiStatus(connection.data);
     } catch (err) {
       console.error(err);
+      setGeminiStatus({
+        connected: false,
+        message: err.response?.data?.detail || 'Could not check the Gemini API connection.',
+      });
     }
   };
 
@@ -79,7 +86,7 @@ function AppContent() {
       case '/settings':
         return {
           title: 'System & Profile Settings',
-          subtitle: 'Configure local Ollama connection, student grade, and defaults',
+          subtitle: 'Configure your student profile, Gemini AI, and answer preferences',
         };
       default:
         return {
@@ -106,7 +113,7 @@ function AppContent() {
           title={meta.title}
           subtitle={meta.subtitle}
           onToggleMobile={() => setMobileOpen(!mobileOpen)}
-          ollamaStatus={ollamaStatus}
+          geminiStatus={geminiStatus}
           onRefreshStatus={fetchGlobalSettings}
         />
 
@@ -117,7 +124,7 @@ function AppContent() {
               element={
                 <Dashboard
                   studentInfo={studentInfo}
-                  ollamaStatus={ollamaStatus}
+                  geminiStatus={geminiStatus}
                 />
               }
             />
@@ -135,8 +142,8 @@ function AppContent() {
               element={
                 <Settings
                   onUpdateStudentInfo={setStudentInfo}
-                  ollamaStatus={ollamaStatus}
-                  onRefreshStatus={fetchGlobalSettings}
+                  geminiStatus={geminiStatus}
+                  onGeminiStatusChange={setGeminiStatus}
                 />
               }
             />

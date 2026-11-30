@@ -1,8 +1,8 @@
 import React from 'react';
 import { Menu, Cpu, CheckCircle2, AlertCircle, RefreshCw } from 'lucide-react';
 
-export default function Header({ title, subtitle, onToggleMobile, ollamaStatus, onRefreshStatus }) {
-  const isConnected = ollamaStatus?.connected;
+export default function Header({ title, subtitle, onToggleMobile, geminiStatus, onRefreshStatus }) {
+  const isConnected = geminiStatus?.connected;
 
   return (
     <header className="h-16 bg-white/80 backdrop-blur-md border-b border-slate-200/80 px-4 sm:px-8 flex items-center justify-between sticky top-0 z-30">
@@ -20,7 +20,7 @@ export default function Header({ title, subtitle, onToggleMobile, ollamaStatus, 
         </div>
       </div>
 
-      {/* Ollama Connection Indicator */}
+      {/* Gemini Connection Indicator */}
       <div className="flex items-center gap-3">
         <div
           className={`flex items-center gap-2 px-3 py-1.5 rounded-full text-xs font-medium border transition-all ${
@@ -28,18 +28,18 @@ export default function Header({ title, subtitle, onToggleMobile, ollamaStatus, 
               ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
               : 'bg-light-gold text-deep-teal border-champagne'
           }`}
-          title={ollamaStatus?.message || 'Ollama connection status'}
+          title={geminiStatus?.message || 'Gemini API connection status'}
         >
           <Cpu className="w-3.5 h-3.5" />
           <span className="hidden md:inline">
             {isConnected ? (
-              <>Ollama: <strong className="font-semibold">{ollamaStatus?.models?.[0] || 'Connected'}</strong></>
+              <>Gemini AI Mode <strong className="font-semibold">Connected</strong></>
             ) : (
-              'Local Tutor Mode (Ollama Offline)'
+              'Gemini AI Disconnected'
             )}
           </span>
           <span className="md:hidden">
-            {isConnected ? 'Ollama Online' : 'Local Mode'}
+            {isConnected ? 'Gemini Connected' : 'Gemini Disconnected'}
           </span>
           {isConnected ? (
             <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600" />
@@ -52,7 +52,7 @@ export default function Header({ title, subtitle, onToggleMobile, ollamaStatus, 
           <button
             onClick={onRefreshStatus}
             className="p-1.5 rounded-lg text-slate-400 hover:text-slate-600 hover:bg-slate-100 transition-colors"
-            title="Refresh Ollama status"
+            title="Refresh Gemini connection status"
           >
             <RefreshCw className="w-4 h-4" />
           </button>

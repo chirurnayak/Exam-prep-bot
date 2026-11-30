@@ -1,6 +1,6 @@
 # 🎓 ExamMate AI – AI-Powered School Exam Preparation Assistant
 
-**ExamMate AI** is a full-stack, responsive educational assistant and exam preparation platform designed specifically for school students. It runs **100% locally and privately** using open-source models through **Ollama**, ensuring complete data privacy with **zero paid APIs or external data transfers**.
+**ExamMate AI** is a full-stack, responsive educational assistant and exam preparation platform designed for school and engineering students. It uses Google's Gemini API for tutoring and quiz generation, with the API key kept on the backend.
 
 ---
 
@@ -38,12 +38,9 @@
 - Track past quiz attempts with subject badges, dates, scores, and percentages.
 - Full question-by-question review mode to revise mistakes before exams.
 
-### 5. ⚙️ System Settings & Local Ollama AI Controls
+### 5. ⚙️ Student Profile & Gemini AI Settings
 - **Student Profile**: Customize Student Name, Target Grade/Class, and Primary Subject.
-- **Ollama Integration**:
-  - Live connection test to `http://localhost:11434`.
-  - Automatic detection of downloaded local models (`llama3`, `mistral`, `phi3`, `qwen2.5`, etc.).
-  - Built-in pedagogical fallback tutor engine that guarantees 100% functionality out-of-the-box even while Ollama is warming up.
+- **Gemini Integration**: Test the backend API connection and configure the model through environment variables. API keys are never sent to the browser.
 
 ---
 
@@ -55,7 +52,7 @@
 | **Backend** | Python 3.11, FastAPI, Uvicorn, Pydantic, SQLAlchemy ORM, SQLite |
 | **PDF Extraction** | PyMuPDF (`pymupdf` / `fitz`) with page-level chunking |
 | **Vector DB / RAG**| ChromaDB, Sentence Transformers (`all-MiniLM-L6-v2`), SQLite hybrid retrieval |
-| **AI Inference** | Ollama (Local open-source LLMs: `llama3`, `mistral`, `phi3`) + Built-in Educational Tutor Engine |
+| **AI Inference** | Google Gemini API (`google-genai`, configurable Gemini Flash model) |
 
 ---
 
@@ -64,32 +61,39 @@
 ### 1. Prerequisites
 - **Python 3.11** (Installed and in PATH)
 - **Node.js 18+** (For frontend development)
-- **Ollama** (Optional for local LLM inference; download from [ollama.com](https://ollama.com))
 
-### 2. Start Ollama (Recommended)
-Install Ollama for Windows from [ollama.com/download](https://ollama.com/download), then open a terminal and download/start the recommended local model:
+### 2. Configure Gemini
+From the repository root in PowerShell, install backend dependencies and create the backend environment file:
 ```bash
-ollama run qwen2.5:3b
+python -m venv .venv
+.\.venv\Scripts\python.exe -m pip install -r backend\requirements.txt
+if (-not (Test-Path backend\.env)) { Copy-Item backend\.env.example backend\.env }
+notepad backend\.env
 ```
-The first run downloads the model (about 2 GB). Ollama keeps the model loaded between requests to improve response speed.
 
-### 3. Launch ExamMate AI
+Edit `backend\.env` and set `GEMINI_API_KEY` to a key from Google AI Studio. `GEMINI_MODEL` defaults to `gemini-3.5-flash-lite`. Never commit the `.env` file.
+
+### 3. Install frontend dependencies
+```bash
+cd frontend
+npm ci
+npm run build
+cd ..
+```
+
+### 4. Launch ExamMate AI
 
 #### Option A: One-Click Launch (Unified Production Mode)
 Double-click `run_app.bat` or run:
 ```bash
-cd backend
-.\venv\Scripts\activate
-python run.py
+.\.venv\Scripts\python.exe -m uvicorn app.main:app --app-dir backend --host 127.0.0.1 --port 8000
 ```
 Open **[http://localhost:8000](http://localhost:8000)** in your browser!
 
 #### Option B: Development Mode (Vite Hot-Reloading)
 In Terminal 1 (Backend):
 ```bash
-cd backend
-.\venv\Scripts\activate
-python -m uvicorn app.main:app --port 8000 --reload
+.\.venv\Scripts\python.exe -m uvicorn app.main:app --app-dir backend --port 8000 --reload
 ```
 
 In Terminal 2 (Frontend):
@@ -107,12 +111,12 @@ Open **[http://localhost:5173](http://localhost:5173)** in your browser.
 d:\AI\chatbot\
 ├── backend\
 │   ├── app\
-│   │   ├── config.py             # System paths, upload limits, offline flags
+│   │   ├── config.py             # System paths and Gemini environment configuration
 │   │   ├── database.py           # SQLite engine & sessionmaker
 │   │   ├── models.py             # SQLAlchemy models (Document, Chunks, Chat, Quiz, Settings)
 │   │   ├── schemas.py            # Pydantic schemas
 │   │   ├── services\
-│   │   │   ├── ollama_service.py # Ollama API streaming & fallback tutor
+│   │   │   ├── gemini_service.py # Gemini API, prompts, and response generation
 │   │   │   ├── pdf_service.py    # PyMuPDF extractor with page tracking
 │   │   │   ├── rag_service.py    # ChromaDB & semantic retrieval
 │   │   │   ├── quiz_service.py   # AI quiz generator & answer evaluator
@@ -122,7 +126,7 @@ d:\AI\chatbot\
 │   │       ├── chat.py           # Chat streaming & conversation history
 │   │       ├── documents.py      # PDF uploads, chunk preview, delete
 │   │       ├── quizzes.py        # Quiz creation, taking, and scoring
-│   │       └── settings.py       # Ollama health test & model selection
+│   │       └── settings.py       # Student settings & Gemini connection test
 │   ├── sample_materials\         # Pre-generated sample NCERT Class 10 Science chapter
 │   ├── uploads\                  # Stored user PDF files
 │   ├── chromadb_data\            # Persistent ChromaDB vector store
@@ -142,7 +146,8 @@ d:\AI\chatbot\
 
 ---
 
-## 🔒 Privacy & Safety Guarantee
+## 🔒 API Key & Data Handling
 
-- **100% Offline & Local**: No textbook data, student questions, or quiz responses ever leave your machine.
-- **Zero Paid Subscriptions**: Powered completely by open-source libraries and local Ollama inference.
+- `GEMINI_API_KEY` is read only by the backend from `backend/.env`; it is not returned by any API or stored in browser storage.
+- Chat questions, selected PDF excerpts, and quiz-generation context are sent to Google's Gemini API to generate responses.
+- `.env` files and uploaded PDFs are excluded from Git.
