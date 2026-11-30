@@ -17,7 +17,8 @@ import {
   X,
   LoaderCircle,
   AlertCircle,
-  FileCheck2
+  FileCheck2,
+  Mic
 } from 'lucide-react';
 import MarkdownRenderer from '../components/MarkdownRenderer';
 import { chatApi, documentsApi } from '../api/client';
@@ -49,6 +50,9 @@ export default function Chatbot({ studentInfo }) {
   const [uploadError, setUploadError] = useState('');
   const [chatError, setChatError] = useState('');
   const [documentSearch, setDocumentSearch] = useState('');
+  const [isListening, setIsListening] = useState(false);
+  const [isVoiceStopping, setIsVoiceStopping] = useState(false);
+  const [voiceError, setVoiceError] = useState('');
 
   const [selectedStyle, setSelectedStyle] = useState('detailed');
   const [suggestedQuestions, setSuggestedQuestions] = useState([]);
@@ -58,6 +62,136 @@ export default function Chatbot({ studentInfo }) {
   const messagesEndRef = useRef(null);
   const textareaRef = useRef(null);
   const fileInputRef = useRef(null);
+  const recognitionRef = useRef(null);
+  const voiceSessionRef = useRef(null);
+
+  const updateInputMessage = (value) => {
+    setInputMessage(value);
+    if (textareaRef.current) {
+      textareaRef.current.style.height = 'auto';
+      textareaRef.current.style.height = `${Math.min(textareaRef.current.scrollHeight, 120)}px`;
+    }
+  };
+
+  const handleToggleVoiceDictation = () => {
+    if (recognitionRef.current) {
+      if (isListening && !isVoiceStopping) {
+        setIsListening(false);
+        setIsVoiceStopping(true);
+        try {
+          recognitionRef.current.stop();
+        } catch (error) {
+          console.error('Could not stop voice dictation:', error);
+          setIsListening(true);
+          setIsVoiceStopping(false);
+          setVoiceError('Could not stop voice dictation. Please try again.');
+        }
+      }
+      return;
+    }
+
+    setVoiceError('');
+    const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
+    if (!SpeechRecognition) {
+      setVoiceError('Voice dictation is not supported in this browser. Please use a supported browser or type your message.');
+      return;
+    }
+
+    let recognition;
+    try {
+      recognition = new SpeechRecognition();
+    } catch (error) {
+      console.error('Could not create voice recognition:', error);
+      setVoiceError('Could not start voice dictation. Check microphone permissions and try again.');
+      return;
+    }
+
+    const session = { baseText: inputMessage, cancelled: false };
+    recognition.continuous = true;
+    recognition.interimResults = true;
+    recognition.lang = navigator.language || 'en-US';
+
+    recognition.onresult = (event) => {
+      if (session.cancelled) return;
+
+      let transcript = '';
+      for (let index = 0; index < event.results.length; index += 1) {
+        transcript += event.results[index][0]?.transcript || '';
+      }
+      const separator = session.baseText && transcript && !/\s$/.test(session.baseText) ? ' ' : '';
+      updateInputMessage(`${session.baseText}${separator}${transcript}`);
+    };
+
+    recognition.onerror = (event) => {
+      if (session.cancelled || event.error === 'aborted') return;
+      const messagesByError = {
+        'not-allowed': 'Microphone permission was denied. Allow microphone access to dictate a message.',
+        'service-not-allowed': 'Microphone permission was denied. Allow microphone access to dictate a message.',
+        'audio-capture': 'No microphone was found. Connect a microphone and try again.',
+        network: 'Voice recognition could not connect. Check your connection and try again.',
+        'no-speech': 'No speech was detected. Try speaking again.',
+      };
+      setVoiceError(messagesByError[event.error] || 'Voice dictation encountered an error. Please try again or type your message.');
+    };
+
+    recognition.onend = () => {
+      if (recognitionRef.current === recognition) recognitionRef.current = null;
+      if (voiceSessionRef.current === session) voiceSessionRef.current = null;
+      setIsListening(false);
+      setIsVoiceStopping(false);
+    };
+
+    recognitionRef.current = recognition;
+    voiceSessionRef.current = session;
+    try {
+      recognition.start();
+      setIsListening(true);
+    } catch (error) {
+      console.error('Could not start voice dictation:', error);
+      recognitionRef.current = null;
+      voiceSessionRef.current = null;
+      setIsListening(false);
+      setVoiceError('Could not start voice dictation. Check microphone permissions and try again.');
+    }
+  };
+
+  const handleCancelVoiceDictation = () => {
+    const session = voiceSessionRef.current;
+    if (!session) return;
+
+    session.cancelled = true;
+    const recognition = recognitionRef.current;
+    recognitionRef.current = null;
+    voiceSessionRef.current = null;
+    updateInputMessage(session.baseText);
+    setIsListening(false);
+    setIsVoiceStopping(false);
+    setVoiceError('');
+
+    if (recognition) {
+      try {
+        recognition.abort();
+      } catch (error) {
+        console.error('Could not cancel voice dictation:', error);
+      }
+    }
+  };
+
+  useEffect(() => () => {
+    const recognition = recognitionRef.current;
+    if (!recognition) return;
+    if (voiceSessionRef.current) voiceSessionRef.current.cancelled = true;
+    recognition.onresult = null;
+    recognition.onerror = null;
+    recognition.onend = null;
+    recognitionRef.current = null;
+    voiceSessionRef.current = null;
+    try {
+      recognition.abort();
+    } catch (error) {
+      console.error('Could not stop voice dictation during cleanup:', error);
+    }
+  }, []);
 
   const scrollToBottom = () => {
     messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
@@ -306,7 +440,7 @@ export default function Chatbot({ studentInfo }) {
 
   const handleSendMessage = async (textToSend) => {
     const text = textToSend || inputMessage;
-    if (!text || !text.trim() || loading) return;
+    if (!text || !text.trim() || loading || recognitionRef.current) return;
 
     setInputMessage('');
     setChatError('');
@@ -764,6 +898,11 @@ export default function Chatbot({ studentInfo }) {
               <AlertCircle className="w-4 h-4 shrink-0" /> {chatError}
             </p>
           )}
+          {voiceError && (
+            <p role="alert" className="mb-2 flex items-center gap-1.5 text-xs text-rose-700">
+              <AlertCircle className="w-4 h-4 shrink-0" /> {voiceError}
+            </p>
+          )}
           <input
             ref={fileInputRef}
             type="file"
@@ -813,13 +952,52 @@ export default function Chatbot({ studentInfo }) {
                   </span>
                 )}
               </div>
-              <button
-                onClick={() => handleSendMessage()}
-                disabled={!inputMessage.trim() || loading || uploadingFiles}
-                className="p-2 rounded-xl bg-brand-600 hover:bg-brand-700 disabled:opacity-40 disabled:cursor-not-allowed text-white shadow-xs transition-colors"
-              >
-                <Send className="w-4 h-4" />
-              </button>
+              <div className="flex items-center gap-1">
+                {isListening && (
+                  <span className="hidden sm:flex items-center gap-1.5 mr-1 text-[11px] font-medium text-rose-700">
+                    <span className="w-2 h-2 rounded-full bg-rose-600" />
+                    Listening...
+                  </span>
+                )}
+                {isVoiceStopping && (
+                  <span className="hidden sm:inline mr-1 text-[11px] font-medium text-slate-500">
+                    Finishing...
+                  </span>
+                )}
+                {(isListening || isVoiceStopping) && (
+                  <button
+                    type="button"
+                    onClick={handleCancelVoiceDictation}
+                    title="Cancel voice dictation"
+                    aria-label="Cancel voice dictation"
+                    className="p-2 rounded-xl text-slate-500 hover:bg-rose-50 hover:text-rose-700 transition-colors"
+                  >
+                    <X className="w-4 h-4" />
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={handleToggleVoiceDictation}
+                  disabled={isVoiceStopping}
+                  title={isListening ? 'Stop dictation' : 'Dictate message'}
+                  aria-label={isListening ? 'Stop dictation' : 'Dictate message'}
+                  aria-pressed={isListening}
+                  className={`p-2 rounded-xl transition-colors disabled:cursor-wait ${
+                    isListening
+                      ? 'bg-rose-50 text-rose-700 hover:bg-rose-100'
+                      : 'text-slate-500 hover:bg-brand-50 hover:text-brand-700'
+                  }`}
+                >
+                  <Mic className="w-4 h-4" />
+                </button>
+                <button
+                  onClick={() => handleSendMessage()}
+                  disabled={!inputMessage.trim() || loading || uploadingFiles || isListening || isVoiceStopping}
+                  className="p-2 rounded-xl bg-brand-600 hover:bg-brand-700 disabled:opacity-40 disabled:cursor-not-allowed text-white shadow-xs transition-colors"
+                >
+                  <Send className="w-4 h-4" />
+                </button>
+              </div>
             </div>
           </div>
         </div>
