@@ -5,6 +5,7 @@ import {
   MessageSquare,
   HelpCircle,
   History,
+  ClipboardList,
   Settings,
   GraduationCap,
   Sparkles,
@@ -17,6 +18,7 @@ export default function Sidebar({ mobileOpen, setMobileOpen, studentInfo }) {
     { name: 'AI Chatbot', path: '/chat', icon: MessageSquare, highlight: true },
     { name: 'Quiz Generator', path: '/quiz-generator', icon: HelpCircle },
     { name: 'Quiz History', path: '/quiz-history', icon: History },
+    { name: 'Examinations', path: '/examinations', icon: ClipboardList },
     { name: 'Settings', path: '/settings', icon: Settings },
   ];
 

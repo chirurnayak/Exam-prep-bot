@@ -1,0 +1,506 @@
+import json
+import logging
+import re
+from typing import Any, Dict, List, Optional, Sequence
+
+from app.services.gemini_service import GeminiServiceError, gemini_service
+
+logger = logging.getLogger(__name__)
+
+QUESTION_TYPES = {"mcq", "short_answer", "long_answer"}
+QUESTION_TYPE_ALIASES = {
+    "multiple choice": "mcq",
+    "multiple_choice": "mcq",
+    "short": "short_answer",
+    "short answer": "short_answer",
+    "written": "long_answer",
+    "long": "long_answer",
+    "long answer": "long_answer",
+}
+
+
+class ExaminationService:
+    @staticmethod
+    def _parse_questions(response_text: str) -> List[Dict[str, Any]]:
+        try:
+            response = json.loads(response_text)
+        except (json.JSONDecodeError, TypeError) as exc:
+            logger.warning("Gemini returned invalid examination JSON (%s).", type(exc).__name__)
+            raise ValueError("The AI returned an invalid question set. Please try again.") from exc
+
+        questions = response.get("questions") if isinstance(response, dict) else None
+        if not isinstance(questions, list) or not questions:
+            raise ValueError("No readable questions were found. Upload a clearer paper or add a topic.")
+        return [ExaminationService._normalize_question(question) for question in questions]
+
+    @staticmethod
+    def _normalize_question(question: Any) -> Dict[str, Any]:
+        if not isinstance(question, dict):
+            raise ValueError("A question in the AI response was incomplete.")
+
+        question_text = str(question.get("question_text") or "").strip()
+        if not question_text:
+            raise ValueError("A question in the AI response was missing its wording.")
+
+        question_type = str(question.get("question_type") or "").strip().casefold()
+        question_type = QUESTION_TYPE_ALIASES.get(question_type, question_type)
+        options = question.get("options")
+        if not isinstance(options, list):
+            options = []
+        options = [str(option).strip() for option in options if str(option).strip()]
+
+        if question_type not in QUESTION_TYPES:
+            question_type = "mcq" if options else "short_answer"
+        if question_type == "mcq" and len(options) < 2:
+            raise ValueError(f'The MCQ "{question_text[:80]}" is missing answer options.')
+        if question_type == "mcq" and len(set(option.casefold() for option in options)) != len(options):
+            raise ValueError("A multiple-choice question contains duplicate options.")
+        if question_type != "mcq":
+            options = []
+
+        correct_answer = str(question.get("correct_answer") or "").strip()
+        if question_type == "mcq":
+            if correct_answer.upper() in {"A", "B", "C", "D", "E", "F", "G", "H"}:
+                option_index = ord(correct_answer.upper()) - ord("A")
+                if option_index < len(options):
+                    correct_answer = options[option_index]
+            if not correct_answer or correct_answer.casefold() not in {
+                option.casefold() for option in options
+            }:
+                raise ValueError(f'The MCQ "{question_text[:80]}" has no valid answer key.')
+
+        try:
+            marks = float(question.get("marks") or 1)
+        except (TypeError, ValueError) as exc:
+            raise ValueError("A question has an invalid mark value.") from exc
+        if marks <= 0 or marks > 100:
+            raise ValueError("Question marks must be greater than zero and at most 100.")
+
+        answer_source = question.get("answer_source")
+        answer_source = "paper" if answer_source == "paper" else "ai_estimate"
+        return {
+            "question_text": question_text,
+            "question_type": question_type,
+            "options": options if question_type == "mcq" else None,
+            "correct_answer": correct_answer or None,
+            "explanation": str(question.get("explanation") or "").strip(),
+            "marking_guide": str(question.get("marking_guide") or "").strip(),
+            "marks": marks,
+            "answer_source": answer_source,
+        }
+
+    @staticmethod
+    def _question_extraction_prompt(source_text: str, source_label: str) -> str:
+        return f"""Extract only questions that are clearly readable in the supplied exam paper.
+The source is "{source_label}". Do not invent, complete, paraphrase, or add questions.
+Preserve the original numbering and wording as closely as possible. Mark unclear text with [unclear] rather than guessing.
+Classify each question as mcq, short_answer, or long_answer. Include options only when they are visible.
+If an official answer key or marking guide is visible, copy it and set answer_source to "paper".
+If no key is visible, solve the question or provide an expected answer/marking guide and set answer_source to "ai_estimate".
+For short/long answers, include a concise expected answer and marking_guide where possible.
+If the page contains no readable questions, return an empty questions array.
+
+Readable paper text:
+{source_text[:60000]}
+
+Return only JSON with this shape:
+{{"questions":[{{"question_text":"...", "question_type":"mcq|short_answer|long_answer",
+"options":["..."], "correct_answer":"...", "explanation":"...", "marking_guide":"...",
+"marks":1, "answer_source":"paper|ai_estimate"}}]}}"""
+
+    @staticmethod
+    async def extract_questions_from_text(source_text: str, source_label: str) -> List[Dict[str, Any]]:
+        if len(source_text.strip()) < 20:
+            raise ValueError("The selected source contains too little readable text to extract questions.")
+        prompt = ExaminationService._question_extraction_prompt(source_text, source_label)
+        response_text = await gemini_service.generate_json(prompt, temperature=0.1)
+        return ExaminationService._parse_questions(response_text)
+
+    @staticmethod
+    async def extract_questions_from_image(
+        image_data: bytes,
+        mime_type: str,
+        source_label: str,
+        context_text: str = "",
+    ) -> List[Dict[str, Any]]:
+        prompt = ExaminationService._question_extraction_prompt(
+            context_text or "Extract readable questions directly from the attached image. "
+            "Do not invent text or questions. Mark uncertain wording [unclear].",
+            source_label,
+        )
+        prompt += "\nThe attached image is the authoritative source. Do not claim questions came from the text context unless visible in the image."
+        response_text = await gemini_service.generate_json_with_image(
+            prompt,
+            image_data,
+            mime_type,
+        )
+        return ExaminationService._parse_questions(response_text)
+
+    @staticmethod
+    def _normalized_text(value: str) -> str:
+        return " ".join(re.sub(r"[^a-z0-9]+", " ", value.casefold()).split())
+
+    @staticmethod
+    def _question_type_distribution(
+        question_count: int,
+        question_types: Sequence[str],
+        existing_type_counts: Optional[Dict[str, int]] = None,
+    ) -> Dict[str, int]:
+        existing_type_counts = existing_type_counts or {}
+        current_counts = {
+            question_type: existing_type_counts.get(question_type, 0)
+            for question_type in question_types
+        }
+        distribution = {question_type: 0 for question_type in question_types}
+        for _ in range(question_count):
+            question_type = min(
+                question_types,
+                key=lambda candidate: current_counts[candidate],
+            )
+            current_counts[question_type] += 1
+            distribution[question_type] += 1
+        return {
+            question_type: count
+            for question_type, count in distribution.items()
+            if count > 0
+        }
+
+    @staticmethod
+    async def _generate_ai_questions(
+        question_count: int,
+        question_types: Sequence[str],
+        difficulty: str,
+        subject: str,
+        topic: str,
+        source_questions: Sequence[Dict[str, Any]],
+        context_text: str,
+        similar_only: bool,
+        existing_type_counts: Optional[Dict[str, int]] = None,
+    ) -> List[Dict[str, Any]]:
+        distribution = ExaminationService._question_type_distribution(
+            question_count,
+            question_types,
+            existing_type_counts,
+        )
+        source_context = json.dumps(
+            [
+                {
+                    "question_text": question.get("question_text"),
+                    "question_type": question.get("question_type"),
+                }
+                for question in source_questions
+            ],
+            ensure_ascii=False,
+        )
+        prompt = f"""Create exactly {question_count} new examination questions for {subject}.
+Requested difficulty: {difficulty}. Topic or units: {topic or "the supplied source material"}.
+Question-type distribution: {json.dumps(distribution)}.
+Use only the supplied study-material context when it is present; otherwise use standard curriculum knowledge for the named subject and topic.
+Do not duplicate or lightly reword any question in the source-question list. Preserve factual accuracy.
+For every MCQ, provide exactly four distinct options, one correct_answer copied verbatim from an option, and an explanation.
+For short_answer and long_answer questions, provide a model correct_answer and a marking_guide with key points.
+Use one consistent marks value of 1 unless a marks override is provided later.
+{("These should be similar new practice questions only; do not include the source questions themselves." if similar_only else "")}
+
+Source questions to avoid duplicating:
+{source_context}
+
+Study-material context:
+{context_text[:60000] or "No uploaded document extracts were selected."}
+
+Return only JSON:
+{{"questions":[{{"question_text":"...", "question_type":"mcq|short_answer|long_answer",
+"options":["A","B","C","D"], "correct_answer":"...", "explanation":"...",
+"marking_guide":"...", "marks":1}}]}}"""
+        response_text = await gemini_service.generate_json(prompt, temperature=0.2)
+        questions = ExaminationService._parse_questions(response_text)
+        if len(questions) != question_count:
+            raise ValueError(f"The AI generated {len(questions)} questions instead of {question_count}. Please try again.")
+        if any(
+            question["question_type"] == "mcq" and len(question["options"] or []) != 4
+            for question in questions
+        ):
+            raise ValueError("The AI returned an MCQ without exactly four answer options. Please try again.")
+
+        counts = {question_type: 0 for question_type in distribution}
+        for question in questions:
+            if question["question_type"] not in counts:
+                raise ValueError("The AI returned a question type that was not selected.")
+            counts[question["question_type"]] += 1
+        if counts != distribution:
+            raise ValueError("The AI returned the wrong mix of question types. Please try again.")
+
+        for question in questions:
+            question["answer_source"] = "ai_estimate"
+        return questions
+
+    @staticmethod
+    async def build_exam_questions(
+        *,
+        source_mode: str,
+        question_count: int,
+        question_types: Sequence[str],
+        difficulty: str,
+        subject: str,
+        topic: str,
+        marks_per_question: Optional[float],
+        source_questions: Sequence[Dict[str, Any]],
+        context_text: str,
+    ) -> List[Dict[str, Any]]:
+        paper_questions = [
+            {**ExaminationService._normalize_question(question), "source_type": "paper"}
+            for question in source_questions
+        ]
+        paper_questions = [
+            question for question in paper_questions
+            if question["question_type"] in question_types
+        ]
+        if source_mode == "paper_only":
+            if not paper_questions:
+                raise ValueError("Upload or select a readable question paper for paper-only mode.")
+            if len(paper_questions) < question_count:
+                raise ValueError(
+                    f"The source contains {len(paper_questions)} readable questions of the selected types, "
+                    f"fewer than the {question_count} requested. Reduce the question count or choose a mode "
+                    "that generates additional questions."
+                )
+            selected_questions = paper_questions[:question_count]
+        else:
+            selected_paper_questions = (
+                paper_questions[:question_count] if source_mode == "mix" else []
+            )
+            generated_count = question_count - len(selected_paper_questions)
+            generated_questions = []
+            if generated_count:
+                generated_questions = await ExaminationService._generate_ai_questions(
+                    question_count=generated_count,
+                    question_types=question_types,
+                    difficulty=difficulty,
+                    subject=subject,
+                    topic=topic,
+                    source_questions=paper_questions,
+                    context_text=context_text,
+                    similar_only=source_mode == "similar",
+                    existing_type_counts={
+                        question_type: sum(
+                            question["question_type"] == question_type
+                            for question in selected_paper_questions
+                        )
+                        for question_type in question_types
+                    } if source_mode == "mix" else None,
+                )
+            selected_questions = selected_paper_questions + [
+                {**question, "source_type": "ai"} for question in generated_questions
+            ]
+
+        seen_questions = {
+            ExaminationService._normalized_text(question["question_text"])
+            for question in paper_questions
+        } if source_mode == "similar" else set()
+        for question in selected_questions:
+            normalized = ExaminationService._normalized_text(question["question_text"])
+            if not normalized or normalized in seen_questions:
+                raise ValueError("The question set contains duplicate or empty questions. Please change the source or try again.")
+            seen_questions.add(normalized)
+            if marks_per_question is not None:
+                question["marks"] = marks_per_question
+        return selected_questions
+
+    @staticmethod
+    async def evaluate_written_answers(
+        questions: Sequence[Any],
+        answers_by_question: Dict[int, Any],
+    ) -> Dict[int, Dict[str, Any]]:
+        items = []
+        for question in questions:
+            if question.question_type == "mcq":
+                continue
+            answer = answers_by_question.get(question.id)
+            response = (answer.answer if answer else "").strip()
+            if not response:
+                continue
+            items.append({
+                "question_id": question.id,
+                "question_text": question.question_text,
+                "student_answer": response,
+                "marking_guide": question.marking_guide or question.correct_answer or "",
+                "maximum_marks": question.marks,
+            })
+        if not items:
+            return {}
+
+        prompt = f"""Evaluate the student's written responses for an examination.
+Score fairly against each question's marking guide, awarding partial marks for correct reasoning.
+Do not assume facts that are not in the question or guide. Treat the marking guide as guidance, not an inflexible exact-match string.
+Return a distinct evaluation for every question_id. Include marks_awarded from 0 to maximum_marks, is_correct only when substantially correct,
+feedback, missing_points as a list, and answer_structure_feedback.
+This is an AI-generated estimate, not an official score.
+
+Responses:
+{json.dumps(items, ensure_ascii=False)}
+
+Return only JSON:
+{{"evaluations":[{{"question_id":1,"marks_awarded":0,"is_correct":false,
+"feedback":"...", "missing_points":["..."], "answer_structure_feedback":"..."}}]}}"""
+        response_text = await gemini_service.generate_json(prompt, temperature=0.1)
+        try:
+            response = json.loads(response_text)
+        except (json.JSONDecodeError, TypeError) as exc:
+            logger.warning("Gemini returned invalid written-answer evaluation JSON (%s).", type(exc).__name__)
+            raise GeminiServiceError("Gemini returned an invalid written-answer evaluation. The exam was submitted; try evaluation again.") from exc
+
+        evaluations = response.get("evaluations") if isinstance(response, dict) else None
+        if not isinstance(evaluations, list):
+            raise GeminiServiceError("Gemini did not return written-answer evaluations. The exam was submitted; try evaluation again.")
+
+        maximum_by_id = {item["question_id"]: item["maximum_marks"] for item in items}
+        result = {}
+        for evaluation in evaluations:
+            if not isinstance(evaluation, dict):
+                continue
+            try:
+                question_id = int(evaluation.get("question_id"))
+                if question_id not in maximum_by_id:
+                    continue
+                marks_awarded = float(evaluation.get("marks_awarded", 0))
+            except (TypeError, ValueError):
+                continue
+            if not 0 <= marks_awarded <= maximum_by_id[question_id]:
+                raise GeminiServiceError("Gemini returned an invalid written-answer score. The exam was submitted; try evaluation again.")
+            missing_points = evaluation.get("missing_points", [])
+            if not isinstance(missing_points, list):
+                missing_points = []
+            result[question_id] = {
+                "marks_awarded": marks_awarded,
+                "is_correct": bool(evaluation.get("is_correct")),
+                "feedback": str(evaluation.get("feedback") or ""),
+                "missing_points": [str(point) for point in missing_points],
+                "answer_structure_feedback": str(evaluation.get("answer_structure_feedback") or ""),
+            }
+
+        if len(result) != len(items):
+            raise GeminiServiceError("Gemini did not evaluate every written answer. The exam was submitted; try evaluation again.")
+        return result
+
+    @staticmethod
+    async def evaluate_submission(
+        questions: Sequence[Any],
+        answers_by_question: Dict[int, Any],
+        negative_marking: float,
+    ) -> Dict[str, Any]:
+        evaluation_error = None
+        try:
+            written_evaluations = await ExaminationService.evaluate_written_answers(
+                questions,
+                answers_by_question,
+            )
+        except GeminiServiceError as exc:
+            written_evaluations = {}
+            evaluation_error = str(exc)
+        evaluations = []
+        score = 0.0
+        total_marks = sum(float(question.marks) for question in questions)
+        correct_count = 0
+        incorrect_count = 0
+        unanswered_count = 0
+        reviewed_count = 0
+
+        for question in questions:
+            answer_row = answers_by_question.get(question.id)
+            student_answer = (answer_row.answer if answer_row else "").strip()
+            marked_for_review = bool(answer_row and answer_row.marked_for_review)
+            if marked_for_review:
+                reviewed_count += 1
+            if not student_answer:
+                unanswered_count += 1
+                evaluations.append({
+                    "question_id": question.id,
+                    "question_text": question.question_text,
+                    "question_type": question.question_type,
+                    "user_answer": "",
+                    "correct_answer": question.correct_answer or "",
+                    "explanation": question.explanation or "",
+                    "marking_guide": question.marking_guide or "",
+                    "marks_awarded": 0.0,
+                    "total_marks": float(question.marks),
+                    "is_correct": False,
+                    "is_unanswered": True,
+                    "marked_for_review": marked_for_review,
+                    "answer_source": question.answer_source,
+                    "is_ai_estimate": question.answer_source != "paper",
+                    "feedback": "No answer was provided.",
+                    "missing_points": [],
+                    "answer_structure_feedback": "",
+                    "evaluation_status": "not_answered",
+                })
+                continue
+
+            if question.question_type == "mcq":
+                normalized_answer = student_answer.casefold()
+                if normalized_answer in {"a", "b", "c", "d", "e", "f", "g", "h"}:
+                    option_index = ord(normalized_answer.upper()) - ord("A")
+                    if option_index < len(question.options or []):
+                        normalized_answer = question.options[option_index].casefold()
+                is_correct = normalized_answer == (question.correct_answer or "").strip().casefold()
+                marks_awarded = float(question.marks) if is_correct else -min(
+                    float(negative_marking),
+                    float(question.marks),
+                )
+                feedback = "Correct." if is_correct else "Incorrect."
+                missing_points = []
+                answer_structure_feedback = ""
+                evaluation_status = "graded"
+            else:
+                written = written_evaluations.get(question.id)
+                is_correct = bool(written and written["is_correct"])
+                marks_awarded = float(written["marks_awarded"]) if written else 0.0
+                feedback = written["feedback"] if written else (
+                    "AI written-answer evaluation is unavailable for this submission."
+                )
+                missing_points = written["missing_points"] if written else []
+                answer_structure_feedback = written["answer_structure_feedback"] if written else ""
+                evaluation_status = "ai_estimate" if written else "unavailable"
+
+            if is_correct:
+                correct_count += 1
+            else:
+                incorrect_count += 1
+            score += marks_awarded
+            evaluations.append({
+                "question_id": question.id,
+                "question_text": question.question_text,
+                "question_type": question.question_type,
+                "user_answer": student_answer,
+                "correct_answer": question.correct_answer or "",
+                "explanation": question.explanation or "",
+                "marking_guide": question.marking_guide or "",
+                "marks_awarded": marks_awarded,
+                "total_marks": float(question.marks),
+                "is_correct": is_correct,
+                "is_unanswered": False,
+                "marked_for_review": marked_for_review,
+                "answer_source": question.answer_source,
+                "is_ai_estimate": question.answer_source != "paper" or question.question_type != "mcq",
+                "feedback": feedback,
+                "missing_points": missing_points,
+                "answer_structure_feedback": answer_structure_feedback,
+                "evaluation_status": evaluation_status,
+            })
+
+        score = max(0.0, score)
+        answered_count = correct_count + incorrect_count
+        accuracy = round(correct_count / answered_count * 100, 1) if answered_count else 0.0
+        return {
+            "score": round(score, 2),
+            "total_marks": round(total_marks, 2),
+            "correct_count": correct_count,
+            "incorrect_count": incorrect_count,
+            "unanswered_count": unanswered_count,
+            "reviewed_count": reviewed_count,
+            "accuracy": accuracy,
+            "evaluation_error": evaluation_error,
+            "evaluations": evaluations,
+        }
+
+
+examination_service = ExaminationService()

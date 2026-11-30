@@ -1,5 +1,5 @@
-from pydantic import BaseModel, Field
-from typing import List, Optional, Dict, Any
+from pydantic import BaseModel, Field, field_validator, model_validator
+from typing import List, Optional, Dict, Any, Literal
 from datetime import datetime
 
 # Settings Schemas
@@ -189,3 +189,58 @@ class DashboardStatsResponse(BaseModel):
     recent_quiz_results: List[Any]
     current_settings: SettingsBase
     gemini_status: Dict[str, Any]
+
+
+class ExaminationSourceQuestion(BaseModel):
+    question_text: str = Field(min_length=1, max_length=5000)
+    question_type: Literal["mcq", "short_answer", "long_answer"]
+    options: Optional[List[str]] = Field(default=None, max_length=8)
+    correct_answer: Optional[str] = Field(default=None, max_length=5000)
+    explanation: Optional[str] = Field(default=None, max_length=10000)
+    marking_guide: Optional[str] = Field(default=None, max_length=10000)
+    marks: Optional[float] = Field(default=None, gt=0, le=100)
+    answer_source: Literal["paper", "ai_estimate"] = "ai_estimate"
+
+
+class ExaminationCreateRequest(BaseModel):
+    title: str = Field(min_length=1, max_length=200)
+    subject: str = Field(min_length=1, max_length=100)
+    topic: str = Field(default="", max_length=500)
+    question_count: int = Field(ge=1, le=60)
+    duration_minutes: int = Field(ge=1, le=240)
+    question_types: List[Literal["mcq", "short_answer", "long_answer"]] = Field(min_length=1, max_length=3)
+    difficulty: Literal["Easy", "Medium", "Hard", "Mixed"]
+    marks_per_question: Optional[float] = Field(default=None, gt=0, le=100)
+    negative_marking: float = Field(default=0, ge=0, le=100)
+    source_mode: Literal["ai_only", "paper_only", "similar", "mix"] = "ai_only"
+    source_document_ids: List[int] = Field(default_factory=list, max_length=10)
+    source_labels: List[str] = Field(default_factory=list, max_length=10)
+    source_questions: List[ExaminationSourceQuestion] = Field(default_factory=list, max_length=100)
+    practice_mode: bool = False
+
+    @field_validator("title", "subject")
+    @classmethod
+    def reject_blank_values(cls, value: str) -> str:
+        normalized = value.strip()
+        if not normalized:
+            raise ValueError("This field must not be blank.")
+        return normalized
+
+    @model_validator(mode="after")
+    def validate_exam_configuration(self):
+        if len(set(self.question_types)) != len(self.question_types):
+            raise ValueError("Question types must be unique.")
+        if self.negative_marking and "mcq" not in self.question_types:
+            raise ValueError("Negative marking can only be used when MCQs are included.")
+        return self
+
+
+class ExaminationAnswerInput(BaseModel):
+    question_id: int = Field(ge=1)
+    answer: str = Field(default="", max_length=10000)
+
+
+class ExaminationProgressRequest(BaseModel):
+    answers: List[ExaminationAnswerInput] = Field(default_factory=list, max_length=60)
+    visited_question_ids: List[int] = Field(default_factory=list, max_length=60)
+    review_question_ids: List[int] = Field(default_factory=list, max_length=60)

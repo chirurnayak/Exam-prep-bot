@@ -78,3 +78,22 @@ class PDFService:
 
         doc.close()
         return page_count, all_chunks, full_text_preview
+
+    @staticmethod
+    def extract_text_from_bytes(pdf_data: bytes) -> Tuple[int, str]:
+        """Extract page-labelled text from an in-memory PDF without saving the upload."""
+        try:
+            doc = fitz.open(stream=pdf_data, filetype="pdf")
+        except fitz.FileDataError as exc:
+            raise ValueError("The uploaded PDF is invalid or unreadable.") from exc
+
+        try:
+            if doc.is_encrypted:
+                raise ValueError("Password-protected PDFs are not supported.")
+            pages = [
+                f"[Page {page_number}] {doc[page_number - 1].get_text('text').strip()}"
+                for page_number in range(1, len(doc) + 1)
+            ]
+            return len(doc), "\n".join(text for text in pages if text.strip())
+        finally:
+            doc.close()

@@ -16,6 +16,7 @@ import {
   MessageCircle
 } from 'lucide-react';
 import { dashboardApi } from '../api/client';
+import MarkdownRenderer from '../components/MarkdownRenderer';
 
 export default function Dashboard({ studentInfo, geminiStatus }) {
   const navigate = useNavigate();
@@ -231,9 +232,11 @@ export default function Dashboard({ studentInfo, geminiStatus }) {
                     <p className="text-sm font-semibold text-slate-800 truncate group-hover:text-brand-600">
                       {c.title}
                     </p>
-                    <p className="text-xs text-slate-400 truncate mt-0.5">
-                      {c.last_message}
-                    </p>
+                    <div className="text-xs text-slate-400 truncate mt-0.5">
+                      {c.last_message_sender === 'assistant'
+                        ? <MarkdownRenderer content={c.last_message} compact />
+                        : c.last_message}
+                    </div>
                     <div className="flex items-center gap-2 mt-1.5 text-[11px] text-slate-400">
                       <span className="px-1.5 py-0.5 rounded bg-slate-100 text-slate-600">
                         {c.subject}

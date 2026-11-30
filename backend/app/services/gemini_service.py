@@ -120,6 +120,47 @@ class GeminiService:
             raise GeminiServiceError("Gemini returned an empty response. Please try again.")
         return text
 
+    async def generate_json_with_image(
+        self,
+        prompt: str,
+        image_data: bytes,
+        mime_type: str,
+        temperature: float = 0.1,
+    ) -> str:
+        try:
+            async with asyncio.timeout(self.timeout_seconds):
+                image_part = types.Part.from_bytes(data=image_data, mime_type=mime_type)
+                response = await self._get_client().aio.models.generate_content(
+                    model=self.model,
+                    contents=[prompt, image_part],
+                    config=types.GenerateContentConfig(
+                        temperature=temperature,
+                        response_mime_type="application/json",
+                    ),
+                )
+        except GeminiServiceError:
+            raise
+        except TimeoutError as exc:
+            raise self._api_error(exc) from exc
+        except Exception as exc:
+            message = str(exc).casefold()
+            if any(term in message for term in (
+                "image input", "image modality", "image not supported", "support image",
+                "unsupported image", "vision input", "multimodal", "inline_data",
+                "only supports text", "unsupported modality", "does not support image",
+                "image part", "mime_type",
+            )):
+                raise GeminiServiceError(
+                    f"The configured Gemini model '{self.model}' could not process image input. "
+                    "Set GEMINI_MODEL in backend/.env to a Gemini vision-capable model and restart the backend."
+                ) from exc
+            raise self._api_error(exc) from exc
+
+        text = (response.text or "").strip()
+        if not text:
+            raise GeminiServiceError("Gemini returned an empty response. Please try again.")
+        return text
+
     async def stream_text(self, prompt: str) -> AsyncGenerator[str, None]:
         try:
             async with asyncio.timeout(self.timeout_seconds):
@@ -136,6 +177,39 @@ class GeminiService:
         except TimeoutError as exc:
             raise self._api_error(exc) from exc
         except Exception as exc:
+            raise self._api_error(exc) from exc
+
+    async def stream_image(
+        self,
+        prompt: str,
+        image_data: bytes,
+        mime_type: str,
+    ) -> AsyncGenerator[str, None]:
+        try:
+            async with asyncio.timeout(self.timeout_seconds):
+                image_part = types.Part.from_bytes(data=image_data, mime_type=mime_type)
+                stream = await self._get_client().aio.models.generate_content_stream(
+                    model=self.model,
+                    contents=[prompt, image_part],
+                    config=types.GenerateContentConfig(temperature=0.4),
+                )
+                async for response in stream:
+                    if response.text:
+                        yield response.text
+        except GeminiServiceError:
+            raise
+        except TimeoutError as exc:
+            raise self._api_error(exc) from exc
+        except Exception as exc:
+            message = str(exc).casefold()
+            if any(term in message for term in (
+                "image input", "image modality", "image not supported", "support image",
+                "unsupported image", "vision input", "multimodal", "inline_data",
+            )):
+                raise GeminiServiceError(
+                    f"The configured Gemini model '{self.model}' could not process image input. "
+                    "Set GEMINI_MODEL in backend/.env to a Gemini vision-capable model and restart the backend."
+                ) from exc
             raise self._api_error(exc) from exc
 
     async def test_connection(self) -> Dict[str, Any]:

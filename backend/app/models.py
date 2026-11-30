@@ -1,5 +1,5 @@
 import datetime
-from sqlalchemy import Column, Integer, String, Text, DateTime, ForeignKey, Float, Boolean, JSON, Table
+from sqlalchemy import Column, Integer, String, Text, DateTime, ForeignKey, Float, Boolean, JSON, Table, UniqueConstraint
 from sqlalchemy.orm import relationship
 from app.database import Base
 
@@ -162,6 +162,92 @@ class QuizAttempt(Base):
     completed_at = Column(DateTime, default=datetime.datetime.utcnow)
 
     quiz = relationship("Quiz", back_populates="attempts")
+
+
+class Examination(Base):
+    __tablename__ = "examinations"
+
+    id = Column(Integer, primary_key=True, index=True)
+    title = Column(String(200), nullable=False)
+    subject = Column(String(100), nullable=False)
+    topic = Column(String(500), default="")
+    difficulty = Column(String(20), nullable=False)
+    requested_question_count = Column(Integer, nullable=False)
+    duration_minutes = Column(Integer, nullable=False)
+    question_types = Column(JSON, nullable=False)
+    marks_per_question = Column(Float, nullable=True)
+    negative_marking = Column(Float, default=0.0)
+    source_mode = Column(String(20), nullable=False)
+    source_document_ids = Column(JSON, default=list)
+    source_labels = Column(JSON, default=list)
+    practice_mode = Column(Boolean, default=False)
+    created_at = Column(DateTime, default=datetime.datetime.utcnow)
+
+    questions = relationship(
+        "ExaminationQuestion",
+        back_populates="examination",
+        cascade="all, delete-orphan",
+        order_by="ExaminationQuestion.order_index",
+    )
+    attempts = relationship(
+        "ExaminationAttempt",
+        back_populates="examination",
+        cascade="all, delete-orphan",
+    )
+
+
+class ExaminationQuestion(Base):
+    __tablename__ = "examination_questions"
+
+    id = Column(Integer, primary_key=True, index=True)
+    examination_id = Column(Integer, ForeignKey("examinations.id", ondelete="CASCADE"), nullable=False)
+    order_index = Column(Integer, nullable=False)
+    question_text = Column(Text, nullable=False)
+    question_type = Column(String(20), nullable=False)
+    options = Column(JSON, nullable=True)
+    correct_answer = Column(Text, nullable=True)
+    explanation = Column(Text, nullable=True)
+    marking_guide = Column(Text, nullable=True)
+    marks = Column(Float, nullable=False, default=1.0)
+    source_type = Column(String(20), nullable=False, default="ai")
+    answer_source = Column(String(20), nullable=False, default="ai_estimate")
+
+    examination = relationship("Examination", back_populates="questions")
+    answers = relationship("ExaminationAnswer", back_populates="question", cascade="all, delete-orphan")
+
+
+class ExaminationAttempt(Base):
+    __tablename__ = "examination_attempts"
+
+    id = Column(Integer, primary_key=True, index=True)
+    examination_id = Column(Integer, ForeignKey("examinations.id", ondelete="CASCADE"), nullable=False)
+    status = Column(String(20), nullable=False, default="active")
+    started_at = Column(DateTime, nullable=False)
+    deadline_at = Column(DateTime, nullable=False)
+    submitted_at = Column(DateTime, nullable=True)
+    result_json = Column(JSON, nullable=True)
+    created_at = Column(DateTime, default=datetime.datetime.utcnow)
+
+    examination = relationship("Examination", back_populates="attempts")
+    answers = relationship("ExaminationAnswer", back_populates="attempt", cascade="all, delete-orphan")
+
+
+class ExaminationAnswer(Base):
+    __tablename__ = "examination_answers"
+    __table_args__ = (
+        UniqueConstraint("attempt_id", "question_id", name="uq_exam_answer_attempt_question"),
+    )
+
+    id = Column(Integer, primary_key=True, index=True)
+    attempt_id = Column(Integer, ForeignKey("examination_attempts.id", ondelete="CASCADE"), nullable=False)
+    question_id = Column(Integer, ForeignKey("examination_questions.id", ondelete="CASCADE"), nullable=False)
+    answer = Column(Text, nullable=False, default="")
+    visited = Column(Boolean, nullable=False, default=False)
+    marked_for_review = Column(Boolean, nullable=False, default=False)
+    updated_at = Column(DateTime, default=datetime.datetime.utcnow, onupdate=datetime.datetime.utcnow)
+
+    attempt = relationship("ExaminationAttempt", back_populates="answers")
+    question = relationship("ExaminationQuestion", back_populates="answers")
 
 
 class StudyPlan(Base):

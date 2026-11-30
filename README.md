@@ -38,7 +38,14 @@
 - Track past quiz attempts with subject badges, dates, scores, and percentages.
 - Full question-by-question review mode to revise mistakes before exams.
 
-### 5. ⚙️ Student Profile & Gemini AI Settings
+### 5. ⏱️ Timed Examinations & Mock Tests
+- Create separate mock exams with configurable duration, question count, question types, difficulty, marks, and MCQ negative marking.
+- Generate questions with Gemini, extract questions from uploaded PDFs/images, or combine paper questions with newly generated questions.
+- Take exams with a server-owned deadline, question navigation, review flags, periodic progress saving, refresh recovery, and automatic timeout submission.
+- Review objective and written-answer results, including AI-estimated written marks, explanations, missing points, and a separate examination history with retry support.
+- Question-paper image inputs support PNG, JPG/JPEG, and WEBP (10MB maximum); PDFs support up to 30MB. Uploaded source files are processed in memory and are not retained.
+
+### 6. ⚙️ Student Profile & Gemini AI Settings
 - **Student Profile**: Customize Student Name, Target Grade/Class, and Primary Subject.
 - **Gemini Integration**: Test the backend API connection and configure the model through environment variables. API keys are never sent to the browser.
 
@@ -81,7 +88,16 @@ npm run build
 cd ..
 ```
 
-### 4. Launch ExamMate AI
+### 4. Run examination tests
+With backend dependencies installed, run the focused API tests from the repository root:
+```powershell
+Set-Location backend
+..\.venv\Scripts\python.exe -m unittest test_examinations -v
+```
+
+For image-based question papers, configure `GEMINI_MODEL` in `backend\.env` to a Gemini model that supports image input. Image extraction uses the existing Gemini integration; no additional AI provider or package is required.
+
+### 5. Launch ExamMate AI
 
 #### Option A: One-Click Launch (Unified Production Mode)
 Double-click `run_app.bat` or run:
@@ -120,12 +136,14 @@ d:\AI\chatbot\
 │   │   │   ├── pdf_service.py    # PyMuPDF extractor with page tracking
 │   │   │   ├── rag_service.py    # ChromaDB & semantic retrieval
 │   │   │   ├── quiz_service.py   # AI quiz generator & answer evaluator
+│   │   │   ├── examination_service.py # Exam question generation & grading
 │   │   │   └── tutor_prompts.py  # System prompts (2-mark, 5-mark, 10-mark, etc.)
 │   │   └── routers\
 │   │       ├── dashboard.py      # Real-time dashboard statistics
 │   │       ├── chat.py           # Chat streaming & conversation history
 │   │       ├── documents.py      # PDF uploads, chunk preview, delete
 │   │       ├── quizzes.py        # Quiz creation, taking, and scoring
+│   │       ├── examinations.py   # Timed examination lifecycle and history
 │   │       └── settings.py       # Student settings & Gemini connection test
 │   ├── sample_materials\         # Pre-generated sample NCERT Class 10 Science chapter
 │   ├── uploads\                  # Stored user PDF files
@@ -135,7 +153,7 @@ d:\AI\chatbot\
 │   ├── src\
 │   │   ├── api\client.js         # Axios API service client
 │   │   ├── components\           # Sidebar, Header, MarkdownRenderer
-│   │   ├── pages\                # Dashboard, Chatbot, StudyMaterials, Quiz, History, Settings
+│   │   ├── pages\                # Dashboard, Chatbot, StudyMaterials, Quiz, Examinations, History, Settings
 │   │   ├── App.jsx               # Router & dynamic layout
 │   │   └── main.jsx
 │   ├── dist\                     # Compiled production frontend build
@@ -150,4 +168,5 @@ d:\AI\chatbot\
 
 - `GEMINI_API_KEY` is read only by the backend from `backend/.env`; it is not returned by any API or stored in browser storage.
 - Chat questions, selected PDF excerpts, and quiz-generation context are sent to Google's Gemini API to generate responses.
+- Examination question generation, source extraction, and written-answer evaluation are sent to the configured Gemini model. Uploaded question-paper files are not retained by the examination upload flow; extracted questions and exam progress are stored in the local SQLite database.
 - `.env` files and uploaded PDFs are excluded from Git.

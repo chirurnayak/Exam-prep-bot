@@ -45,6 +45,22 @@ export const quizApi = {
   deleteAttempt: (id) => api.delete(`/quizzes/attempts/${id}`),
 };
 
+export const examinationApi = {
+  list: () => api.get('/examinations/'),
+  create: (payload) => api.post('/examinations/', payload),
+  get: (id) => api.get(`/examinations/detail/${id}`),
+  previewSources: (formData) => api.post('/examinations/sources/preview', formData, {
+    headers: { 'Content-Type': 'multipart/form-data' },
+  }),
+  start: (id) => api.post(`/examinations/${id}/start`),
+  getAttempt: (id) => api.get(`/examinations/attempts/${id}`),
+  saveProgress: (id, payload) => api.patch(`/examinations/attempts/${id}/progress`, payload),
+  submit: (id, payload) => api.post(`/examinations/attempts/${id}/submit`, payload),
+  reevaluate: (id) => api.post(`/examinations/attempts/${id}/reevaluate`),
+  getHistory: () => api.get('/examinations/history'),
+  retry: (id) => api.post(`/examinations/attempts/${id}/retry`),
+};
+
 export const settingsApi = {
   get: () => api.get('/settings/'),
   update: (payload) => api.post('/settings/', payload),

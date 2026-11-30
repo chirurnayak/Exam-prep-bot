@@ -1,19 +1,58 @@
 import json
 import datetime
-from typing import List
-from fastapi import APIRouter, Depends, HTTPException, Query
+from pathlib import Path
+from typing import List, Optional
+from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, UploadFile
 from fastapi.responses import StreamingResponse
 from sqlalchemy.orm import Session
 from sqlalchemy import desc
+from app.config import MAX_IMAGE_SIZE_MB
 from app.database import get_db
 from app.models import ChatConversation, ChatMessage, chat_conversation_documents
 from app.schemas import ChatMessageCreate, ConversationContextUpdate, ConversationDocumentsUpdate
 from app.services.gemini_service import GeminiServiceError, gemini_service
 from app.services.rag_service import rag_service
 from app.models import Document
-from app.services.tutor_prompts import SUGGESTED_QUESTIONS_BY_SUBJECT
+from app.services.tutor_prompts import IMAGE_ANALYSIS_INSTRUCTIONS, SUGGESTED_QUESTIONS_BY_SUBJECT
 
 router = APIRouter(prefix="/api/chat", tags=["Chatbot"])
+
+IMAGE_TYPES = {
+    ".png": ("image/png", lambda data: data.startswith(b"\x89PNG\r\n\x1a\n")),
+    ".jpg": ("image/jpeg", lambda data: data.startswith(b"\xff\xd8\xff")),
+    ".jpeg": ("image/jpeg", lambda data: data.startswith(b"\xff\xd8\xff")),
+    ".webp": ("image/webp", lambda data: len(data) >= 12 and data[:4] == b"RIFF" and data[8:12] == b"WEBP"),
+}
+DEFAULT_IMAGE_MESSAGE = (
+    "Please inspect the attached image. Identify the visible content, extract and explain readable text, "
+    "and answer any visible questions."
+)
+
+
+def _validate_chat_image(filename: str, content_type: Optional[str], image_data: bytes) -> str:
+    extension = Path(filename or "").suffix.casefold()
+    image_type = IMAGE_TYPES.get(extension)
+    if not image_type:
+        raise HTTPException(status_code=415, detail="Only PNG, JPG, JPEG, and WEBP images are supported.")
+    if not image_data:
+        raise HTTPException(status_code=400, detail="The uploaded image is empty.")
+    if len(image_data) > MAX_IMAGE_SIZE_MB * 1024 * 1024:
+        raise HTTPException(
+            status_code=413,
+            detail=f"Image exceeds the maximum allowed size of {MAX_IMAGE_SIZE_MB}MB.",
+        )
+
+    mime_type, signature_check = image_type
+    supplied_type = (content_type or "").split(";", 1)[0].strip().casefold()
+    accepted_types = {mime_type, "application/octet-stream"}
+    if extension in {".jpg", ".jpeg"}:
+        accepted_types.add("image/jpg")
+    if supplied_type and supplied_type not in accepted_types:
+        raise HTTPException(status_code=415, detail="The image file type does not match its contents.")
+    if not signature_check(image_data):
+        raise HTTPException(status_code=415, detail="The uploaded file is not a valid supported image.")
+    return mime_type
+
 
 def _conversation_documents(conversation: ChatConversation):
     documents = list(conversation.documents or [])
@@ -393,11 +432,12 @@ async def send_chat_message(payload: ChatMessageCreate, db: Session = Depends(ge
         "created_at": asst_msg.created_at
     }
 
-@router.post("/stream")
-async def stream_chat_message(payload: ChatMessageCreate, db: Session = Depends(get_db)):
-    """
-    Server-Sent Events (SSE) streaming endpoint for real-time typing animation.
-    """
+def _stream_chat_response(
+    payload: ChatMessageCreate,
+    db: Session,
+    image_data: Optional[bytes] = None,
+    image_mime_type: Optional[str] = None,
+):
     conversation, documents = _prepare_conversation(payload, db)
 
     conv_id = conversation.id
@@ -431,6 +471,8 @@ async def stream_chat_message(payload: ChatMessageCreate, db: Session = Depends(
         chat_history=history,
         document_selected=bool(documents),
     )
+    if image_data is not None:
+        prompt = f"{prompt}{IMAGE_ANALYSIS_INSTRUCTIONS}"
 
     async def event_generator():
         # First send metadata (sources and conversation ID)
@@ -438,7 +480,12 @@ async def stream_chat_message(payload: ChatMessageCreate, db: Session = Depends(
         
         full_tokens = []
         try:
-            async for token in gemini_service.stream_text(prompt):
+            token_stream = (
+                gemini_service.stream_image(prompt, image_data, image_mime_type)
+                if image_data is not None and image_mime_type
+                else gemini_service.stream_text(prompt)
+            )
+            async for token in token_stream:
                 full_tokens.append(token)
                 yield f"data: {json.dumps({'event': 'token', 'text': token})}\n\n"
         except GeminiServiceError as exc:
@@ -474,3 +521,59 @@ async def stream_chat_message(payload: ChatMessageCreate, db: Session = Depends(
         yield f"data: {json.dumps({'event': 'done', 'message_id': msg_id, 'complete': True})}\n\n"
 
     return StreamingResponse(event_generator(), media_type="text/event-stream")
+
+
+@router.post("/stream")
+async def stream_chat_message(payload: ChatMessageCreate, db: Session = Depends(get_db)):
+    """Server-Sent Events (SSE) endpoint for text and selected PDF materials."""
+    return _stream_chat_response(payload, db)
+
+
+@router.post("/stream-image")
+async def stream_chat_image(
+    image: UploadFile = File(...),
+    message: str = Form(""),
+    conversation_id: Optional[int] = Form(None),
+    document_id: Optional[int] = Form(None),
+    document_ids: List[int] = Form(default=[]),
+    subject: Optional[str] = Form(None),
+    class_grade: Optional[str] = Form(None),
+    response_style: Optional[str] = Form("detailed"),
+    education_level: Optional[str] = Form(None),
+    university: Optional[str] = Form(None),
+    scheme: Optional[str] = Form(None),
+    branch: Optional[str] = Form(None),
+    academic_year: Optional[str] = Form(None),
+    semester: Optional[str] = Form(None),
+    db: Session = Depends(get_db),
+):
+    try:
+        image_data = await image.read(MAX_IMAGE_SIZE_MB * 1024 * 1024 + 1)
+    except OSError as exc:
+        raise HTTPException(status_code=400, detail="Could not read the uploaded image.") from exc
+    finally:
+        await image.close()
+
+    image_mime_type = _validate_chat_image(image.filename, image.content_type, image_data)
+    message = message.strip() or DEFAULT_IMAGE_MESSAGE
+    if len(message) > 10000:
+        raise HTTPException(status_code=422, detail="Message must be 10,000 characters or fewer.")
+    if len(document_ids) > 10:
+        raise HTTPException(status_code=422, detail="Select no more than 10 study materials.")
+
+    payload = ChatMessageCreate(
+        message=message,
+        conversation_id=conversation_id,
+        document_id=document_id,
+        document_ids=document_ids,
+        subject=subject,
+        class_grade=class_grade,
+        response_style=response_style,
+        education_level=education_level,
+        university=university,
+        scheme=scheme,
+        branch=branch,
+        academic_year=academic_year,
+        semester=semester,
+    )
+    return _stream_chat_response(payload, db, image_data, image_mime_type)

@@ -18,10 +18,21 @@ import {
   LoaderCircle,
   AlertCircle,
   FileCheck2,
-  Mic
+  Mic,
+  ImagePlus
 } from 'lucide-react';
 import MarkdownRenderer from '../components/MarkdownRenderer';
 import { chatApi, documentsApi } from '../api/client';
+
+const MAX_IMAGE_SIZE_MB = 10;
+const MAX_IMAGE_SIZE_BYTES = MAX_IMAGE_SIZE_MB * 1024 * 1024;
+const DEFAULT_IMAGE_MESSAGE = 'Please inspect the attached image. Identify the visible content, extract and explain readable text, and answer any visible questions.';
+const SUPPORTED_IMAGE_TYPES = {
+  png: ['image/png'],
+  jpg: ['image/jpeg', 'image/jpg'],
+  jpeg: ['image/jpeg', 'image/jpg'],
+  webp: ['image/webp'],
+};
 
 const RESPONSE_STYLES = [
   { id: 'fast', label: 'Fast Answer', desc: 'Concise answer with faster generation' },
@@ -44,11 +55,13 @@ export default function Chatbot({ studentInfo }) {
   const [messages, setMessages] = useState([]);
   const [inputMessage, setInputMessage] = useState('');
   const [loading, setLoading] = useState(false);
+  const [analyzingImage, setAnalyzingImage] = useState(false);
   const [documents, setDocuments] = useState([]);
   const [attachedDocuments, setAttachedDocuments] = useState([]);
   const [uploadingFiles, setUploadingFiles] = useState(false);
   const [uploadError, setUploadError] = useState('');
   const [chatError, setChatError] = useState('');
+  const [pendingImage, setPendingImage] = useState(null);
   const [documentSearch, setDocumentSearch] = useState('');
   const [isListening, setIsListening] = useState(false);
   const [isVoiceStopping, setIsVoiceStopping] = useState(false);
@@ -62,8 +75,16 @@ export default function Chatbot({ studentInfo }) {
   const messagesEndRef = useRef(null);
   const textareaRef = useRef(null);
   const fileInputRef = useRef(null);
+  const imageFileInputRef = useRef(null);
   const recognitionRef = useRef(null);
   const voiceSessionRef = useRef(null);
+  const imagePreviewUrlsRef = useRef(new Set());
+
+  const revokeImagePreview = (previewUrl) => {
+    if (!previewUrl || !imagePreviewUrlsRef.current.has(previewUrl)) return;
+    URL.revokeObjectURL(previewUrl);
+    imagePreviewUrlsRef.current.delete(previewUrl);
+  };
 
   const updateInputMessage = (value) => {
     setInputMessage(value);
@@ -179,18 +200,21 @@ export default function Chatbot({ studentInfo }) {
 
   useEffect(() => () => {
     const recognition = recognitionRef.current;
-    if (!recognition) return;
-    if (voiceSessionRef.current) voiceSessionRef.current.cancelled = true;
-    recognition.onresult = null;
-    recognition.onerror = null;
-    recognition.onend = null;
-    recognitionRef.current = null;
-    voiceSessionRef.current = null;
-    try {
-      recognition.abort();
-    } catch (error) {
-      console.error('Could not stop voice dictation during cleanup:', error);
+    if (recognition) {
+      if (voiceSessionRef.current) voiceSessionRef.current.cancelled = true;
+      recognition.onresult = null;
+      recognition.onerror = null;
+      recognition.onend = null;
+      recognitionRef.current = null;
+      voiceSessionRef.current = null;
+      try {
+        recognition.abort();
+      } catch (error) {
+        console.error('Could not stop voice dictation during cleanup:', error);
+      }
     }
+    imagePreviewUrlsRef.current.forEach((previewUrl) => URL.revokeObjectURL(previewUrl));
+    imagePreviewUrlsRef.current.clear();
   }, []);
 
   const scrollToBottom = () => {
@@ -409,6 +433,38 @@ export default function Chatbot({ studentInfo }) {
     }
   };
 
+  const handleSelectImage = (event) => {
+    const file = event.target.files?.[0];
+    event.target.value = '';
+    if (!file) return;
+
+    setUploadError('');
+    const extension = file.name.split('.').pop()?.toLowerCase();
+    const acceptedMimeTypes = SUPPORTED_IMAGE_TYPES[extension];
+    if (!acceptedMimeTypes || (file.type && !acceptedMimeTypes.includes(file.type.toLowerCase()))) {
+      setUploadError('Unsupported image type. Choose a PNG, JPG, JPEG, or WEBP image.');
+      return;
+    }
+    if (file.size > MAX_IMAGE_SIZE_BYTES) {
+      setUploadError(`Images must be ${MAX_IMAGE_SIZE_MB}MB or smaller.`);
+      return;
+    }
+    if (file.size === 0) {
+      setUploadError('The selected image is empty.');
+      return;
+    }
+
+    if (pendingImage) revokeImagePreview(pendingImage.previewUrl);
+    const previewUrl = URL.createObjectURL(file);
+    imagePreviewUrlsRef.current.add(previewUrl);
+    setPendingImage({ file, previewUrl });
+  };
+
+  const handleRemovePendingImage = () => {
+    if (pendingImage) revokeImagePreview(pendingImage.previewUrl);
+    setPendingImage(null);
+  };
+
   const handleRemoveAttachment = async (documentId) => {
     const nextDocuments = attachedDocuments.filter((document) => document.id !== documentId);
     try {
@@ -439,11 +495,15 @@ export default function Chatbot({ studentInfo }) {
   };
 
   const handleSendMessage = async (textToSend) => {
-    const text = textToSend || inputMessage;
-    if (!text || !text.trim() || loading || recognitionRef.current) return;
+    const originalInputText = textToSend || inputMessage;
+    const imageToSend = pendingImage;
+    if ((!originalInputText.trim() && !imageToSend) || loading || recognitionRef.current) return;
+    const text = originalInputText.trim() ? originalInputText : DEFAULT_IMAGE_MESSAGE;
 
     setInputMessage('');
+    setPendingImage(null);
     setChatError('');
+    setAnalyzingImage(Boolean(imageToSend));
     if (textareaRef.current) {
       textareaRef.current.style.height = 'auto';
     }
@@ -454,6 +514,8 @@ export default function Chatbot({ studentInfo }) {
       content: text,
       response_style: selectedStyle,
       created_at: new Date().toISOString(),
+      imagePreviewUrl: imageToSend?.previewUrl,
+      imageFilename: imageToSend?.file.name,
     };
 
     setMessages((prev) => [...prev, tempUserMsg]);
@@ -461,20 +523,39 @@ export default function Chatbot({ studentInfo }) {
 
     // Use SSE Streaming for instant real-time typing effect
     try {
-      const response = await fetch('/api/chat/stream', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          message: text,
-          conversation_id: currentConvId,
-          document_ids: attachedDocuments.map((document) => document.id),
-          response_style: selectedStyle,
-        }),
-      });
+      let response;
+      if (imageToSend) {
+        const formData = new FormData();
+        formData.append('image', imageToSend.file);
+        formData.append('message', text);
+        if (currentConvId) formData.append('conversation_id', currentConvId);
+        attachedDocuments.forEach((document) => formData.append('document_ids', document.id));
+        formData.append('response_style', selectedStyle);
+        response = await fetch('/api/chat/stream-image', {
+          method: 'POST',
+          body: formData,
+        });
+      } else {
+        response = await fetch('/api/chat/stream', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            message: text,
+            conversation_id: currentConvId,
+            document_ids: attachedDocuments.map((document) => document.id),
+            response_style: selectedStyle,
+          }),
+        });
+      }
 
       if (!response.ok) {
         const errorBody = await response.json().catch(() => ({}));
         setChatError(errorBody.detail || 'Gemini could not complete the response.');
+        if (imageToSend) {
+          setPendingImage(imageToSend);
+          updateInputMessage(originalInputText);
+          setMessages((prev) => prev.filter((message) => message.id !== tempUserMsg.id));
+        }
         return;
       }
 
@@ -542,6 +623,14 @@ export default function Chatbot({ studentInfo }) {
         }
       }
     } catch (err) {
+      if (imageToSend) {
+        console.error('Image chat stream failed:', err);
+        setChatError(err.message || 'Image analysis failed. Please try again.');
+        setPendingImage(imageToSend);
+        updateInputMessage(originalInputText);
+        setMessages((prev) => prev.filter((message) => message.id !== tempUserMsg.id));
+        return;
+      }
       console.error('Streaming error, falling back to non-streaming API:', err);
       // Fallback
       try {
@@ -573,6 +662,7 @@ export default function Chatbot({ studentInfo }) {
       }
     } finally {
       setLoading(false);
+      setAnalyzingImage(false);
     }
   };
 
@@ -815,6 +905,18 @@ export default function Chatbot({ studentInfo }) {
                     </div>
                   )}
 
+                  {msg.imagePreviewUrl && (
+                    <div className="mb-2">
+                      <img
+                        src={msg.imagePreviewUrl}
+                        alt={msg.imageFilename || 'Uploaded study image'}
+                        className="max-h-64 max-w-full rounded-xl border border-brand-100 object-contain"
+                      />
+                      {msg.imageFilename && (
+                        <p className="mt-1 text-[11px] text-slate-500">{msg.imageFilename}</p>
+                      )}
+                    </div>
+                  )}
                   {msg.sender === 'user' ? (
                     <p className="whitespace-pre-wrap">{msg.content}</p>
                   ) : (
@@ -850,7 +952,9 @@ export default function Chatbot({ studentInfo }) {
                 <Bot className="w-4 h-4" />
               </div>
               <div className="bg-white border border-slate-200/80 rounded-2xl rounded-tl-xs p-4 shadow-xs flex items-center gap-2">
-                <span className="text-xs text-slate-500 font-medium">ExamMate AI is thinking</span>
+                <span className="text-xs text-slate-500 font-medium">
+                  {analyzingImage ? 'ExamMate AI is analyzing your image' : 'ExamMate AI is thinking'}
+                </span>
                 <div className="flex items-center gap-1">
                   <span className="w-1.5 h-1.5 bg-brand-600 rounded-full animate-pulse-dot-1" />
                   <span className="w-1.5 h-1.5 bg-brand-600 rounded-full animate-pulse-dot-2" />
@@ -911,6 +1015,40 @@ export default function Chatbot({ studentInfo }) {
             onChange={handleUploadFiles}
             className="hidden"
           />
+          <input
+            ref={imageFileInputRef}
+            type="file"
+            accept=".png,.jpg,.jpeg,.webp,image/png,image/jpeg,image/webp"
+            onChange={handleSelectImage}
+            className="hidden"
+          />
+          {pendingImage && (
+            <div className="mb-3 inline-flex max-w-full items-center gap-3 rounded-xl border border-[#F1C4C4] bg-[#FCE8E8] p-2.5">
+              <img
+                src={pendingImage.previewUrl}
+                alt={`Preview of ${pendingImage.file.name}`}
+                className="h-14 w-14 shrink-0 rounded-lg border border-white object-cover"
+              />
+              <div className="min-w-0">
+                <p className="max-w-[220px] truncate text-xs font-semibold text-slate-800">
+                  {pendingImage.file.name}
+                </p>
+                <p className="text-[11px] text-slate-500">
+                  Image ready to send · {(pendingImage.file.size / (1024 * 1024)).toFixed(1)} MB
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={handleRemovePendingImage}
+                disabled={loading}
+                title="Remove image"
+                aria-label="Remove image"
+                className="shrink-0 rounded-full p-1 text-slate-500 hover:bg-white hover:text-[#B93832] disabled:opacity-40"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+          )}
           <div className="relative rounded-2xl border border-slate-300 focus-within:border-brand-500 focus-within:ring-2 focus-within:ring-brand-500/20 bg-white shadow-xs transition-all">
             <textarea
               ref={textareaRef}
@@ -931,17 +1069,28 @@ export default function Chatbot({ studentInfo }) {
               className="w-full px-4 py-3 text-sm text-slate-800 placeholder-slate-400 bg-transparent resize-none focus:outline-none max-h-32"
             />
             <div className="px-3 pb-2.5 flex items-center justify-between text-xs text-slate-400">
-              <div className="flex items-center gap-2">
+              <div className="flex min-w-0 flex-wrap items-center gap-x-1 gap-y-1 sm:gap-2">
                 <button
                   type="button"
                   onClick={() => fileInputRef.current?.click()}
                   disabled={uploadingFiles || loading}
-                  title="Attach PDF study material"
-                  aria-label="Attach PDF study material"
+                  title="Upload PDF study material"
+                  aria-label="Upload PDF study material"
                   className="inline-flex items-center gap-1.5 rounded-lg px-2 py-1 text-slate-500 hover:bg-brand-50 hover:text-brand-700 disabled:opacity-40"
                 >
                   {uploadingFiles ? <LoaderCircle className="w-4 h-4 animate-spin" /> : <Paperclip className="w-4 h-4" />}
-                  <span className="hidden sm:inline">{uploadingFiles ? 'Uploading...' : 'Attach PDF'}</span>
+                  <span className="text-[11px]">{uploadingFiles ? 'Uploading...' : 'Upload PDF'}</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => imageFileInputRef.current?.click()}
+                  disabled={uploadingFiles || loading}
+                  title={`Upload an image (PNG, JPG, JPEG, or WEBP; max ${MAX_IMAGE_SIZE_MB}MB)`}
+                  aria-label="Upload image"
+                  className="inline-flex items-center gap-1.5 rounded-lg px-2 py-1 text-slate-500 hover:bg-brand-50 hover:text-brand-700 disabled:opacity-40"
+                >
+                  <ImagePlus className="h-4 w-4" />
+                  <span className="text-[11px]">Upload Image</span>
                 </button>
                 <span className="text-[11px] bg-slate-100 px-2 py-0.5 rounded text-slate-500">
                   {selectedStyle.toUpperCase()}
@@ -992,7 +1141,8 @@ export default function Chatbot({ studentInfo }) {
                 </button>
                 <button
                   onClick={() => handleSendMessage()}
-                  disabled={!inputMessage.trim() || loading || uploadingFiles || isListening || isVoiceStopping}
+                  disabled={(!inputMessage.trim() && !pendingImage) || loading || uploadingFiles || isListening || isVoiceStopping}
+                  aria-label="Send message"
                   className="p-2 rounded-xl bg-brand-600 hover:bg-brand-700 disabled:opacity-40 disabled:cursor-not-allowed text-white shadow-xs transition-colors"
                 >
                   <Send className="w-4 h-4" />

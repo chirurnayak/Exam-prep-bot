@@ -17,6 +17,16 @@ Your Core Responsibilities:
 Tone: Warm, patient, inspiring, supportive, and pedagogical (like a favourite teacher who wants every student to succeed).
 """
 
+IMAGE_ANALYSIS_INSTRUCTIONS = """
+
+=== IMAGE ANALYSIS INSTRUCTIONS ===
+- Inspect the attached image as primary evidence. Never invent text or details that are not visible.
+- If the student gives no specific instruction, identify the visible content, transcribe readable text, and explain it usefully.
+- If questions are visible, preserve their wording and numbering as closely as possible, answer every readable question separately and in order, and follow the requested answer style or marks.
+- For notes, diagrams, tables, formulas, and textbook content, explain only what can be read or confidently identified.
+- Clearly mark uncertain or unreadable portions. If the image is too unclear or incomplete to answer reliably, explain what could not be understood and ask for a clearer image.
+"""
+
 RESPONSE_STYLE_GUIDES = {
     "fast": """Format Requirement: FAST ANSWER
 - Provide a direct, accurate answer in 2 to 6 concise sentences.

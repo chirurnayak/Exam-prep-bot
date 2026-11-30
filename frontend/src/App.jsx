@@ -6,6 +6,7 @@ import Dashboard from './pages/Dashboard';
 import Chatbot from './pages/Chatbot';
 import QuizGenerator from './pages/QuizGenerator';
 import QuizHistory from './pages/QuizHistory';
+import Examinations from './pages/Examinations';
 import Settings from './pages/Settings';
 import { settingsApi } from './api/client';
 
@@ -83,6 +84,11 @@ function AppContent() {
           title: 'Quiz Performance & History',
           subtitle: 'Review past scores, grading metrics, and tutor explanations',
         };
+      case '/examinations':
+        return {
+          title: 'Examinations & Mock Tests',
+          subtitle: 'Create timed exams, track progress, and review submitted answers',
+        };
       case '/settings':
         return {
           title: 'System & Profile Settings',
@@ -137,6 +143,10 @@ function AppContent() {
               element={<QuizGenerator studentInfo={studentInfo} />}
             />
             <Route path="/quiz-history" element={<QuizHistory />} />
+            <Route
+              path="/examinations"
+              element={<Examinations studentInfo={studentInfo} />}
+            />
             <Route
               path="/settings"
               element={

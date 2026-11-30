@@ -34,7 +34,14 @@ def get_dashboard_stats(db: Session = Depends(get_db)):
             "subject": c.subject,
             "class_grade": c.class_grade,
             "message_count": msg_count,
-            "last_message": last_msg.content[:100] if last_msg else "No messages yet",
+            "last_message": (
+                last_msg.content
+                if last_msg and last_msg.sender == "assistant"
+                else last_msg.content[:100]
+                if last_msg
+                else "No messages yet"
+            ),
+            "last_message_sender": last_msg.sender if last_msg else None,
             "updated_at": c.updated_at
         })
 
