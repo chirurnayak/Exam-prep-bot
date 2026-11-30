@@ -364,3 +364,18 @@ def get_attempt_detail(attempt_id: int, db: Session = Depends(get_db)):
         "completed_at": attempt.completed_at,
         "evaluations": attempt.evaluations
     }
+
+@router.delete("/attempts/{attempt_id}")
+def delete_quiz_attempt(attempt_id: int, db: Session = Depends(get_db)):
+    attempt = db.query(QuizAttempt).filter(QuizAttempt.id == attempt_id).first()
+    if not attempt:
+        raise HTTPException(status_code=404, detail="Quiz history entry not found")
+
+    db.delete(attempt)
+    try:
+        db.commit()
+    except Exception:
+        db.rollback()
+        raise HTTPException(status_code=500, detail="Could not delete the quiz history entry.")
+
+    return {"message": "Quiz history entry deleted successfully."}

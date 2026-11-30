@@ -41,9 +41,9 @@ def update_settings(payload: SettingsBase, db: Session = Depends(get_db)):
     if payload.education_level == "Engineering" and payload.university.strip().upper() != "VTU":
         raise HTTPException(status_code=422, detail="Only the VTU engineering curriculum is currently supported.")
     if payload.education_level == "Engineering" and not all(
-        value.strip() for value in (payload.scheme, payload.branch, payload.academic_year, payload.semester, payload.favorite_subject)
+        value.strip() for value in (payload.scheme, payload.branch, payload.academic_year, payload.semester)
     ):
-        raise HTTPException(status_code=422, detail="VTU profile requires a verified scheme, branch, year, semester, and subject.")
+        raise HTTPException(status_code=422, detail="VTU profile requires a verified scheme, branch, year, and semester.")
 
     setting = db.query(StudentSetting).first()
     if not setting:

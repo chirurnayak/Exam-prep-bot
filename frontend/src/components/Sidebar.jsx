@@ -25,26 +25,26 @@ export default function Sidebar({ mobileOpen, setMobileOpen, studentInfo }) {
       {/* Mobile backdrop */}
       {mobileOpen && (
         <div
-          className="fixed inset-0 bg-deep-teal/40 backdrop-blur-sm z-40 lg:hidden"
+          className="fixed inset-0 bg-[#171717]/50 backdrop-blur-sm z-40 lg:hidden"
           onClick={() => setMobileOpen(false)}
         />
       )}
 
       {/* Sidebar container */}
       <aside
-        className={`fixed top-0 bottom-0 left-0 z-50 w-64 bg-deep-teal border-r border-white/10 flex flex-col transition-transform duration-300 ease-in-out lg:translate-x-0 ${
+        className={`fixed top-0 bottom-0 left-0 z-50 w-64 bg-[#171717] border-r border-white/10 flex flex-col transition-transform duration-300 ease-in-out lg:translate-x-0 ${
           mobileOpen ? 'translate-x-0 shadow-2xl' : '-translate-x-full'
         }`}
       >
         {/* Brand Header */}
         <div className="h-16 flex items-center px-6 border-b border-white/10">
           <div className="flex items-center gap-3">
-            <div className="w-10 h-10 rounded-xl bg-gradient-to-br from-brand-600 to-brand-500 flex items-center justify-center text-white shadow-md shadow-black/15">
+            <div className="w-10 h-10 rounded-xl bg-[#C65D21] flex items-center justify-center text-white shadow-md shadow-black/15">
               <GraduationCap className="w-6 h-6" />
             </div>
             <div>
               <span className="font-bold text-lg text-white tracking-tight flex items-center gap-1.5">
-                ExamMate <span className="text-champagne">AI</span>
+                ExamMate <span className="text-[#E58A28]">AI</span>
               </span>
               <span className="block text-[11px] font-medium text-white/60 -mt-0.5">
                 School Exam Tutor
@@ -69,8 +69,8 @@ export default function Sidebar({ mobileOpen, setMobileOpen, studentInfo }) {
                 className={({ isActive }) =>
                   `flex items-center gap-3 px-3.5 py-2.5 rounded-xl font-medium text-sm transition-all duration-150 ${
                     isActive
-                      ? 'bg-white/10 text-white font-semibold shadow-xs border border-white/10'
-                      : 'text-white/75 hover:text-white hover:bg-brand-500/20'
+                      ? 'bg-[#303030] text-white font-semibold shadow-xs border-l-2 border-l-[#C65D21]'
+                      : 'text-white/75 hover:text-white hover:bg-white/10'
                   }`
                 }
               >

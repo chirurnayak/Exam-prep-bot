@@ -42,6 +42,7 @@ export const quizApi = {
   submit: (id, payload) => api.post(`/quizzes/${id}/submit`, payload),
   getHistory: () => api.get('/quizzes/history/all'),
   getAttempt: (id) => api.get(`/quizzes/attempts/${id}`),
+  deleteAttempt: (id) => api.delete(`/quizzes/attempts/${id}`),
 };
 
 export const settingsApi = {

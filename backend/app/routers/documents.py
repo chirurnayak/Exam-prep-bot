@@ -271,19 +271,27 @@ def delete_document(document_id: int, db: Session = Depends(get_db)):
     if not doc:
         raise HTTPException(status_code=404, detail="Document not found")
 
-    # Delete physical file
     file_path = Path(doc.file_path)
+    if file_path.exists() and not file_path.is_file():
+        raise HTTPException(status_code=409, detail="Stored PDF path is not a file.")
+
+    try:
+        rag_service.delete_document_chunks(document_id)
+    except Exception as exc:
+        raise HTTPException(status_code=500, detail=f"Could not remove document embeddings: {str(exc)}")
+
     if file_path.exists():
         try:
             file_path.unlink()
-        except Exception:
-            pass
+        except OSError as exc:
+            raise HTTPException(status_code=409, detail=f"Could not remove stored PDF: {exc}")
 
-    # Delete vector embeddings from ChromaDB
-    rag_service.delete_document_chunks(document_id)
-
-    # Delete from SQLite
+    # ORM cascades remove DocumentChunk rows and chat/quiz document associations.
     db.delete(doc)
-    db.commit()
+    try:
+        db.commit()
+    except Exception:
+        db.rollback()
+        raise HTTPException(status_code=500, detail="Could not remove the document database record.")
 
     return {"message": f"Document '{doc.filename}' deleted successfully."}

@@ -10,7 +10,6 @@ import {
 import { settingsApi } from '../api/client';
 
 const CLASSES = ['Class 6', 'Class 7', 'Class 8', 'Class 9', 'Class 10', 'Class 11', 'Class 12'];
-const SUBJECTS = ['Science', 'Mathematics', 'Social Science', 'English', 'Physics', 'Chemistry', 'Biology', 'Data Structures and Algorithms', 'Database Management Systems', 'Operating Systems', 'Computer Networks', 'Artificial Intelligence', 'Machine Learning', 'General'];
 const RESPONSE_STYLES = [
   { id: 'fast', label: 'Fast Answer' },
   { id: 'simple', label: 'Simple Explanation' },
@@ -26,7 +25,6 @@ const RESPONSE_STYLES = [
 export default function Settings({ onUpdateStudentInfo, geminiStatus, onGeminiStatusChange }) {
   const [studentName, setStudentName] = useState('Student');
   const [targetClass, setTargetClass] = useState('Class 10');
-  const [favoriteSubject, setFavoriteSubject] = useState('Science');
   const [defaultStyle, setDefaultStyle] = useState('detailed');
   const [educationLevel, setEducationLevel] = useState('School');
   const [university, setUniversity] = useState('');
@@ -52,7 +50,6 @@ export default function Settings({ onUpdateStudentInfo, geminiStatus, onGeminiSt
       const d = res.data;
       setStudentName(d.student_name);
       setTargetClass(d.target_class);
-      setFavoriteSubject(d.favorite_subject);
       setDefaultStyle(d.default_response_style);
       setEducationLevel(d.education_level || 'School');
       setUniversity(d.university || '');
@@ -93,7 +90,6 @@ export default function Settings({ onUpdateStudentInfo, geminiStatus, onGeminiSt
     try {
       const res = await settingsApi.update({
         student_name: studentName,
-        favorite_subject: favoriteSubject,
         default_response_style: defaultStyle,
         education_level: educationLevel,
         university: educationLevel === 'Engineering' ? 'VTU' : '',
@@ -131,7 +127,7 @@ export default function Settings({ onUpdateStudentInfo, geminiStatus, onGeminiSt
 
       <form onSubmit={handleSave} className="space-y-6">
         {/* Student Profile Card */}
-        <div className="bg-white rounded-2xl border border-slate-200/80 shadow-xs p-6 space-y-4">
+        <div className="premium-panel rounded-2xl p-6 space-y-4">
           <h3 className="text-sm font-bold text-slate-900 flex items-center gap-2 border-b border-slate-100 pb-3">
             <BookOpen className="w-4 h-4 text-brand-600" />
             Student Academic Profile
@@ -148,7 +144,6 @@ export default function Settings({ onUpdateStudentInfo, geminiStatus, onGeminiSt
                   setBranch('Information Science and Engineering');
                   setAcademicYear('First Year');
                   setTargetClass('First Year');
-                  setFavoriteSubject('');
                 } else {
                   setUniversity('');
                   setScheme('');
@@ -156,7 +151,6 @@ export default function Settings({ onUpdateStudentInfo, geminiStatus, onGeminiSt
                   setAcademicYear('');
                   setSemester('');
                   setTargetClass('Class 10');
-                  setFavoriteSubject('Science');
                 }
               }} className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 text-xs">
                 <option>School</option>
@@ -228,23 +222,6 @@ export default function Settings({ onUpdateStudentInfo, geminiStatus, onGeminiSt
               </div>
             </>}
 
-            <div>
-              <label className="block text-xs font-semibold text-slate-700 mb-1.5">
-                {educationLevel === 'Engineering' ? 'Primary VTU Subject' : 'Primary NCERT Subject'}
-              </label>
-              {educationLevel === 'School' ? <select
-                value={favoriteSubject}
-                onChange={(e) => setFavoriteSubject(e.target.value)}
-                className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 text-xs font-medium text-slate-800 focus:bg-white focus:ring-1 focus:ring-brand-500"
-              >
-                {SUBJECTS.map((s) => (
-                  <option key={s} value={s}>{s}</option>
-                ))}
-              </select> : <select required value={favoriteSubject} onChange={(e) => setFavoriteSubject(e.target.value)} className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 text-xs">
-                <option value="">Select an entered subject</option>
-                {subjectsText.split(',').map((item) => item.trim()).filter(Boolean).map((value) => <option key={value}>{value}</option>)}
-              </select>}
-            </div>
           </div>
 
           <div>
@@ -271,7 +248,7 @@ export default function Settings({ onUpdateStudentInfo, geminiStatus, onGeminiSt
         </div>
 
         {/* Gemini Configuration Card */}
-        <div className="bg-white rounded-2xl border border-slate-200/80 shadow-xs p-6 space-y-4">
+        <div className="premium-panel rounded-2xl p-6 space-y-4">
           <h3 className="text-sm font-bold text-slate-900 flex items-center gap-2 border-b border-slate-100 pb-3">
             <Cpu className="w-4 h-4 text-brand-600" />
             Google Gemini AI Configuration
@@ -308,7 +285,7 @@ export default function Settings({ onUpdateStudentInfo, geminiStatus, onGeminiSt
               type="button"
               onClick={handleTestGemini}
               disabled={testingGemini}
-              className="px-3.5 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 disabled:opacity-60 text-slate-700 text-xs font-semibold transition-colors flex items-center gap-1.5"
+              className="px-3.5 py-2 rounded-xl bg-[#303030] hover:bg-[#3A3A3A] disabled:opacity-60 text-white text-xs font-semibold transition-colors flex items-center gap-1.5"
             >
               <RefreshCw className={`w-3.5 h-3.5 ${testingGemini ? 'animate-spin' : ''}`} />
               {testingGemini ? 'Testing...' : 'Test Gemini Connection'}

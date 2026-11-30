@@ -286,6 +286,24 @@ export default function Chatbot({ studentInfo }) {
     }
   };
 
+  const handleDeleteDocument = async (document) => {
+    if (!window.confirm(`Permanently remove "${document.filename}" from ExamMate AI?`)) return;
+
+    setUploadError('');
+    try {
+      await documentsApi.delete(document.id);
+      setDocuments((current) => current.filter((item) => item.id !== document.id));
+      const nextDocuments = attachedDocuments.filter((item) => item.id !== document.id);
+      setAttachedDocuments(nextDocuments);
+      if (currentConvId) {
+        await updateAttachedDocuments(currentConvId, nextDocuments);
+      }
+    } catch (error) {
+      console.error('Failed to delete study material:', error);
+      setUploadError(error.response?.data?.detail || 'Could not delete this PDF. Please try again.');
+    }
+  };
+
   const handleSendMessage = async (textToSend) => {
     const text = textToSend || inputMessage;
     if (!text || !text.trim() || loading) return;
@@ -431,7 +449,7 @@ export default function Chatbot({ studentInfo }) {
   };
 
   return (
-    <div className="flex h-[calc(100vh-5.5rem)] bg-white rounded-2xl border border-slate-200/80 shadow-xs overflow-hidden">
+    <div className="premium-panel flex h-[calc(100vh-5.5rem)] rounded-2xl overflow-hidden">
       {/* Left Conversations Sidebar */}
       <div className="w-72 border-r border-slate-200/80 bg-slate-50/50 flex flex-col hidden md:flex">
         <div className="p-3 border-b border-slate-200/60 flex items-center justify-between">
@@ -494,7 +512,7 @@ export default function Chatbot({ studentInfo }) {
       </div>
 
       {/* Main Chat Area */}
-      <div className="flex-1 flex flex-col min-w-0 bg-white">
+      <div className="flex-1 flex flex-col min-w-0 bg-gradient-to-b from-white to-[#F7F7F7]">
         {/* Top Controls Bar */}
         <div className="px-4 py-2.5 border-b border-slate-200/80 bg-slate-50/70 flex flex-wrap items-center justify-between gap-2 text-xs">
           <div className="flex flex-wrap items-center gap-2">
@@ -504,7 +522,7 @@ export default function Chatbot({ studentInfo }) {
                 Study materials ({attachedDocuments.length})
                 <ChevronDown className="w-3.5 h-3.5 inline ml-1.5 text-slate-400" />
               </summary>
-              <div className="absolute left-0 top-full mt-2 z-20 w-72 max-h-80 overflow-hidden rounded-xl border border-slate-200 bg-white shadow-xl">
+              <div className="premium-panel absolute left-0 top-full mt-2 z-20 w-72 max-h-80 overflow-hidden rounded-xl shadow-xl">
                 <div className="p-2 border-b border-slate-100">
                   <input
                     value={documentSearch}
@@ -517,21 +535,32 @@ export default function Chatbot({ studentInfo }) {
                   {documents
                     .filter((document) => document.filename.toLowerCase().includes(documentSearch.toLowerCase()))
                     .map((document) => (
-                      <label key={document.id} className="flex cursor-pointer items-start gap-2 rounded-lg px-2 py-2 hover:bg-slate-50">
+                      <div key={document.id} className="flex items-start gap-2 rounded-lg px-2 py-2 hover:bg-slate-50">
                         <input
                           type="checkbox"
                           checked={attachedDocuments.some((item) => item.id === document.id)}
                           onChange={() => handleToggleDocument(document)}
                           disabled={uploadingFiles || loading}
-                          className="mt-0.5 accent-brand-600"
+                          className="mt-0.5 accent-brand-600 cursor-pointer"
+                          aria-label={`Use ${document.filename} in this chat`}
                         />
-                        <span className="min-w-0">
+                        <span className="min-w-0 flex-1">
                           <span className="block truncate text-xs font-medium text-slate-700">{document.filename}</span>
                           <span className="block text-[10px] text-slate-400">
                             {document.processing_status === 'needs_review' ? 'Text unavailable' : `${document.chunk_count || 0} indexed chunks`}
                           </span>
                         </span>
-                      </label>
+                        <button
+                          type="button"
+                          onClick={() => handleDeleteDocument(document)}
+                          disabled={uploadingFiles || loading}
+                          className="shrink-0 rounded-md p-1.5 text-slate-400 hover:bg-[#FCE8E8] hover:text-[#B93832] disabled:opacity-40"
+                          title={`Remove ${document.filename}`}
+                          aria-label={`Remove ${document.filename}`}
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </button>
+                      </div>
                     ))}
                   {documents.length === 0 && (
                     <p className="p-3 text-center text-xs text-slate-400">Upload a PDF to add study material.</p>
@@ -701,7 +730,7 @@ export default function Chatbot({ studentInfo }) {
         </div>
 
         {/* Bottom Input Area */}
-        <div className="p-3 sm:p-4 border-t border-slate-200/80 bg-white">
+        <div className="p-3 sm:p-4 border-t border-slate-200/80 bg-gradient-to-b from-[#FAFAFA] to-[#F1F1F1]">
           {attachedDocuments.length > 0 && (
             <div className="mb-3 flex flex-wrap gap-2">
               {attachedDocuments.map((document) => (

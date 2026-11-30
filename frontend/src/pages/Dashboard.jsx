@@ -44,11 +44,13 @@ export default function Dashboard({ studentInfo, geminiStatus }) {
   return (
     <div className="space-y-6 max-w-7xl mx-auto">
       {/* Welcome Banner */}
-      <div className="relative overflow-hidden rounded-3xl bg-gradient-to-br from-brand-700 via-brand-600 to-brand-500 text-white p-6 sm:p-8 shadow-lg shadow-brand-700/15">
-        <div className="absolute right-0 top-0 bottom-0 w-1/3 bg-white/5 blur-3xl pointer-events-none" />
+      <div
+        className="relative overflow-hidden rounded-3xl text-white p-6 sm:p-8 shadow-lg shadow-black/15"
+        style={{ background: 'linear-gradient(120deg, #171717 0%, #303030 35%, #B93832 100%)' }}
+      >
         <div className="relative z-10 max-w-2xl">
-          <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-white/15 backdrop-blur-md text-xs font-semibold text-white mb-3">
-            <Sparkles className="w-3.5 h-3.5 text-champagne" />
+          <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-white/10 border border-white/10 text-xs font-semibold text-[#E5E7EB] mb-3">
+            <Sparkles className="w-3.5 h-3.5 text-[#B93832]" />
             AI-Powered Academic Exam Assistant
           </div>
           <h2 className="text-2xl sm:text-3xl font-extrabold tracking-tight">
@@ -60,21 +62,21 @@ export default function Dashboard({ studentInfo, geminiStatus }) {
           <div className="mt-6 flex flex-wrap items-center gap-3">
             <button
               onClick={() => navigate('/chat')}
-              className="px-4 py-2.5 rounded-xl bg-white text-deep-teal font-semibold text-sm hover:bg-light-gold transition-all shadow-sm flex items-center gap-2"
+              className="px-4 py-2.5 rounded-xl bg-[#B93832] text-white font-semibold text-sm hover:bg-[#922B26] transition-all shadow-sm flex items-center gap-2"
             >
-              <MessageSquare className="w-4 h-4 text-dark-emerald" />
+              <MessageSquare className="w-4 h-4" />
               Ask AI Tutor
             </button>
             <button
               onClick={() => navigate('/chat')}
-              className="px-4 py-2.5 rounded-xl bg-white/15 backdrop-blur-md text-white font-medium text-sm hover:bg-white/20 transition-all flex items-center gap-2"
+              className="px-4 py-2.5 rounded-xl bg-[#303030] text-white font-medium text-sm hover:bg-[#3A3A3A] transition-all border border-white/10 flex items-center gap-2"
             >
               <Upload className="w-4 h-4" />
               Upload PDF Notes
             </button>
             <button
               onClick={() => navigate('/quiz-generator')}
-              className="px-4 py-2.5 rounded-xl bg-white/15 backdrop-blur-md text-white font-medium text-sm hover:bg-white/20 transition-all flex items-center gap-2"
+              className="px-4 py-2.5 rounded-xl bg-[#303030] text-white font-medium text-sm hover:bg-[#3A3A3A] transition-all border border-white/10 flex items-center gap-2"
             >
               <HelpCircle className="w-4 h-4" />
               Take Practice Quiz
@@ -86,12 +88,12 @@ export default function Dashboard({ studentInfo, geminiStatus }) {
       {/* Primary Stat Cards */}
       <div className="grid grid-cols-1 sm:grid-cols-3 gap-5">
         {/* Stat 1 */}
-        <div className="bg-white p-5 rounded-2xl border border-slate-200/80 shadow-xs hover:shadow-md transition-shadow">
+        <div className="premium-card premium-card-hover premium-stat p-5 rounded-2xl">
           <div className="flex items-center justify-between">
             <span className="text-xs font-semibold text-slate-400 uppercase tracking-wider">
               Study Materials
             </span>
-            <div className="w-10 h-10 rounded-xl bg-secondary-surface text-dark-emerald flex items-center justify-center">
+            <div className="premium-icon w-11 h-11 rounded-xl bg-[#FCE8E8] text-[#B93832] flex items-center justify-center">
               <FileText className="w-5 h-5" />
             </div>
           </div>
@@ -112,12 +114,12 @@ export default function Dashboard({ studentInfo, geminiStatus }) {
           </button>
         </div>
         {/* Stat 2 */}
-        <div className="bg-white p-5 rounded-2xl border border-slate-200/80 shadow-xs hover:shadow-md transition-shadow">
+        <div className="premium-card premium-card-hover premium-stat p-5 rounded-2xl">
           <div className="flex items-center justify-between">
             <span className="text-xs font-semibold text-slate-400 uppercase tracking-wider">
               Questions Answered
             </span>
-            <div className="w-10 h-10 rounded-xl bg-secondary-surface text-dark-emerald flex items-center justify-center">
+            <div className="premium-icon w-11 h-11 rounded-xl bg-[#FCE8E8] text-[#B93832] flex items-center justify-center">
               <MessageSquare className="w-5 h-5" />
             </div>
           </div>
@@ -139,12 +141,12 @@ export default function Dashboard({ studentInfo, geminiStatus }) {
         </div>
 
         {/* Stat 3 */}
-        <div className="bg-white p-5 rounded-2xl border border-slate-200/80 shadow-xs hover:shadow-md transition-shadow">
+        <div className="premium-card premium-card-hover premium-stat p-5 rounded-2xl">
           <div className="flex items-center justify-between">
             <span className="text-xs font-semibold text-slate-400 uppercase tracking-wider">
               Quizzes Completed
             </span>
-            <div className="w-10 h-10 rounded-xl bg-emerald-50 text-emerald-600 flex items-center justify-center">
+            <div className="premium-icon w-11 h-11 rounded-xl bg-[#FCE8E8] text-[#B93832] flex items-center justify-center">
               <Award className="w-5 h-5" />
             </div>
           </div>
@@ -158,7 +160,7 @@ export default function Dashboard({ studentInfo, geminiStatus }) {
           </div>
           <button
             onClick={() => navigate('/quiz-history')}
-            className="mt-4 text-xs font-semibold text-emerald-600 hover:text-emerald-700 flex items-center gap-1 group"
+            className="mt-4 text-xs font-semibold text-[#B93832] hover:text-[#8E2824] flex items-center gap-1 group"
           >
             View past scores
             <ArrowRight className="w-3.5 h-3.5 group-hover:translate-x-0.5 transition-transform" />
@@ -167,15 +169,11 @@ export default function Dashboard({ studentInfo, geminiStatus }) {
       </div>
 
       {/* Gemini AI Connection Status */}
-      <div className={`p-4 sm:p-5 rounded-2xl border ${
-        geminiStatus?.connected
-          ? 'bg-emerald-50/50 border-emerald-200'
-          : 'bg-rose-50 border-rose-200'
-      }`}>
+      <div className="premium-panel premium-card-hover p-4 sm:p-5 rounded-2xl">
         <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
           <div className="flex items-start gap-3">
-            <div className={`p-2.5 rounded-xl ${
-              geminiStatus?.connected ? 'bg-emerald-100 text-emerald-700' : 'bg-rose-100 text-rose-700'
+            <div className={`premium-icon p-3 rounded-xl ${
+              geminiStatus?.connected ? 'bg-emerald-100 text-emerald-700' : 'bg-[#F8DADA] text-[#B93832]'
             }`}>
               <Cpu className="w-6 h-6" />
             </div>
@@ -185,7 +183,7 @@ export default function Dashboard({ studentInfo, geminiStatus }) {
                   Gemini AI Mode
                 </h4>
                 <span className={`px-2 py-0.5 rounded-full text-[10px] font-semibold ${
-                  geminiStatus?.connected ? 'bg-emerald-200 text-emerald-800' : 'bg-rose-100 text-rose-700'
+                  geminiStatus?.connected ? 'bg-emerald-200 text-emerald-800' : 'bg-[#F8DADA] text-[#B93832]'
                 }`}>
                   {geminiStatus?.connected ? 'Connected' : 'Disconnected'}
                 </span>
@@ -197,7 +195,7 @@ export default function Dashboard({ studentInfo, geminiStatus }) {
           </div>
           <button
             onClick={() => navigate('/settings')}
-            className="text-xs font-semibold px-3 py-1.5 rounded-lg bg-white border border-slate-300 text-slate-700 hover:bg-slate-50 transition-colors shrink-0"
+            className="text-xs font-semibold px-3 py-1.5 rounded-lg bg-[#303030] border border-[#303030] text-white hover:bg-[#3A3A3A] transition-colors shrink-0"
           >
             Gemini Settings
           </button>
@@ -207,7 +205,7 @@ export default function Dashboard({ studentInfo, geminiStatus }) {
       {/* Two Column Layout: Recent Chats & Recent Quiz Results */}
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
         {/* Recent Conversations */}
-        <div className="bg-white rounded-2xl border border-slate-200/80 shadow-xs p-5 flex flex-col">
+        <div className="premium-panel premium-card-hover rounded-2xl p-5 flex flex-col">
           <div className="flex items-center justify-between pb-3 border-b border-slate-100">
             <div className="flex items-center gap-2">
               <MessageSquare className="w-4 h-4 text-brand-600" />
@@ -227,7 +225,7 @@ export default function Dashboard({ studentInfo, geminiStatus }) {
                 <div
                   key={c.id}
                   onClick={() => navigate(`/chat?conv=${c.id}`)}
-                  className="py-3 px-2 rounded-xl hover:bg-slate-50 cursor-pointer transition-colors group flex items-start justify-between gap-3"
+                  className="premium-entry py-3 px-3 my-1 rounded-xl cursor-pointer group flex items-start justify-between gap-3"
                 >
                   <div className="min-w-0 flex-1">
                     <p className="text-sm font-semibold text-slate-800 truncate group-hover:text-brand-600">
@@ -248,12 +246,14 @@ export default function Dashboard({ studentInfo, geminiStatus }) {
                 </div>
               ))
             ) : (
-              <div className="py-8 text-center text-slate-400">
-                <BookOpen className="w-8 h-8 mx-auto text-slate-300 mb-2" />
-                <p className="text-xs">No chat sessions yet. Ask your first academic question!</p>
+              <div className="py-8 px-4 text-center text-slate-400">
+                <div className="premium-icon w-12 h-12 mx-auto mb-3 rounded-2xl bg-[#FCE8E8] text-[#B93832] flex items-center justify-center">
+                  <BookOpen className="w-6 h-6" />
+                </div>
+                <p className="text-xs text-slate-600">No chat sessions yet. Ask your first academic question!</p>
                 <button
                   onClick={() => navigate('/chat')}
-                  className="mt-3 px-3 py-1.5 text-xs font-semibold text-brand-600 bg-brand-50 rounded-lg hover:bg-brand-100"
+                  className="mt-3 px-4 py-2 text-xs font-semibold text-white bg-[#B93832] rounded-lg hover:bg-[#922B26]"
                 >
                   Ask ExamMate AI
                 </button>
@@ -263,10 +263,10 @@ export default function Dashboard({ studentInfo, geminiStatus }) {
         </div>
 
         {/* Recent Quiz Results */}
-        <div className="bg-white rounded-2xl border border-slate-200/80 shadow-xs p-5 flex flex-col">
+        <div className="premium-panel premium-card-hover rounded-2xl p-5 flex flex-col">
           <div className="flex items-center justify-between pb-3 border-b border-slate-100">
             <div className="flex items-center gap-2">
-              <Award className="w-4 h-4 text-emerald-600" />
+              <Award className="w-4 h-4 text-[#B93832]" />
               <h3 className="font-bold text-sm text-slate-900">Recent Quiz Performance</h3>
             </div>
             <button
@@ -283,7 +283,7 @@ export default function Dashboard({ studentInfo, geminiStatus }) {
                 <div
                   key={q.id}
                   onClick={() => navigate(`/quiz-history?attempt=${q.id}`)}
-                  className="py-3 px-2 rounded-xl hover:bg-slate-50 cursor-pointer transition-colors group flex items-center justify-between gap-3"
+                  className="premium-entry py-3 px-3 my-1 rounded-xl cursor-pointer group flex items-center justify-between gap-3"
                 >
                   <div className="min-w-0 flex-1">
                     <p className="text-sm font-semibold text-slate-800 truncate group-hover:text-brand-600">
@@ -303,7 +303,7 @@ export default function Dashboard({ studentInfo, geminiStatus }) {
                         ? 'bg-emerald-100 text-emerald-700'
                         : q.percentage >= 50
                         ? 'bg-secondary-surface text-brand-700'
-                        : 'bg-rose-100 text-rose-700'
+                        : 'bg-[#F8DADA] text-[#B93832]'
                     }`}>
                       {q.score}/{q.total_marks} ({q.percentage}%)
                     </span>
@@ -314,12 +314,14 @@ export default function Dashboard({ studentInfo, geminiStatus }) {
                 </div>
               ))
             ) : (
-              <div className="py-8 text-center text-slate-400">
-                <HelpCircle className="w-8 h-8 mx-auto text-slate-300 mb-2" />
-                <p className="text-xs">No quizzes attempted yet. Test your knowledge!</p>
+              <div className="py-8 px-4 text-center text-slate-400">
+                <div className="premium-icon w-12 h-12 mx-auto mb-3 rounded-2xl bg-[#FCE8E8] text-[#B93832] flex items-center justify-center">
+                  <HelpCircle className="w-6 h-6" />
+                </div>
+                <p className="text-xs text-slate-600">No quizzes attempted yet. Test your knowledge!</p>
                 <button
                   onClick={() => navigate('/quiz-generator')}
-                  className="mt-3 px-3 py-1.5 text-xs font-semibold text-brand-600 bg-brand-50 rounded-lg hover:bg-brand-100"
+                  className="mt-3 px-4 py-2 text-xs font-semibold text-white bg-[#B93832] rounded-lg hover:bg-[#922B26]"
                 >
                   Create First Quiz
                 </button>
@@ -332,7 +334,7 @@ export default function Dashboard({ studentInfo, geminiStatus }) {
           onClick={() => navigate('/chat')}
           title="Chat with AI Tutor"
           aria-label="Chat with AI Tutor"
-          className="group fixed bottom-6 right-6 z-30 w-14 h-14 rounded-full bg-gradient-to-br from-brand-600 to-brand-500 text-white shadow-lg shadow-brand-700/25 flex items-center justify-center transition-transform hover:scale-105 active:scale-95 focus:outline-none focus:ring-4 focus:ring-brand-300"
+          className="group fixed bottom-6 right-6 z-30 w-14 h-14 rounded-full bg-[#B93832] text-white shadow-lg shadow-black/20 flex items-center justify-center transition-transform hover:scale-105 active:scale-95 focus:outline-none focus:ring-4 focus:ring-[#FCE8E8]"
         >
           <MessageCircle className="w-6 h-6" />
           <span className="absolute right-full mr-3 whitespace-nowrap rounded-lg bg-slate-900 px-3 py-2 text-xs font-semibold text-white opacity-0 transition-opacity group-hover:opacity-100 pointer-events-none">

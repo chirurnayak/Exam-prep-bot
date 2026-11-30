@@ -9,7 +9,8 @@ import {
   Eye,
   HelpCircle,
   BookOpen,
-  ArrowRight
+  ArrowRight,
+  Trash2
 } from 'lucide-react';
 import { quizApi } from '../api/client';
 
@@ -22,6 +23,8 @@ export default function QuizHistory() {
   const [loading, setLoading] = useState(true);
   const [selectedAttempt, setSelectedAttempt] = useState(null);
   const [loadingDetail, setLoadingDetail] = useState(false);
+  const [deletingAttemptId, setDeletingAttemptId] = useState(null);
+  const [deleteError, setDeleteError] = useState('');
 
   useEffect(() => {
     fetchHistory();
@@ -62,6 +65,23 @@ export default function QuizHistory() {
     setSearchParams({});
   };
 
+  const deleteAttempt = async (attempt) => {
+    if (!window.confirm(`Delete the quiz attempt "${attempt.quiz_title}"?`)) return;
+
+    setDeletingAttemptId(attempt.id);
+    setDeleteError('');
+    try {
+      await quizApi.deleteAttempt(attempt.id);
+      setHistory((current) => current.filter((item) => item.id !== attempt.id));
+      if (selectedAttempt?.id === attempt.id) closeDetail();
+    } catch (error) {
+      console.error(error);
+      setDeleteError(error.response?.data?.detail || 'Could not delete this quiz history entry.');
+    } finally {
+      setDeletingAttemptId(null);
+    }
+  };
+
   return (
     <div className="space-y-6 max-w-6xl mx-auto">
       {/* Header */}
@@ -84,7 +104,12 @@ export default function QuizHistory() {
       </div>
 
       {/* History List Table / Cards */}
-      <div className="bg-white rounded-2xl border border-slate-200/80 shadow-xs overflow-hidden">
+      <div className="premium-panel rounded-2xl overflow-hidden">
+        {deleteError && (
+          <div role="alert" className="mx-4 mt-4 rounded-xl border border-[#EFBABA] bg-[#FCE8E8] px-3 py-2 text-xs font-medium text-[#8E2824]">
+            {deleteError}
+          </div>
+        )}
         {loading ? (
           <div className="py-12 text-center text-xs text-slate-400">
             Loading past quiz attempts...
@@ -108,7 +133,7 @@ export default function QuizHistory() {
             {history.map((item) => (
               <div
                 key={item.id}
-                className="p-4 sm:p-5 hover:bg-slate-50/80 transition-colors flex flex-col sm:flex-row sm:items-center justify-between gap-4"
+                className="premium-entry mx-2 my-2 p-4 sm:p-5 rounded-xl flex flex-col sm:flex-row sm:items-center justify-between gap-4"
               >
                 <div className="min-w-0 flex-1">
                   <div className="flex items-center gap-2 flex-wrap">
@@ -160,6 +185,15 @@ export default function QuizHistory() {
                     <Eye className="w-3.5 h-3.5" />
                     Review
                   </button>
+                  <button
+                    onClick={() => deleteAttempt(item)}
+                    disabled={deletingAttemptId === item.id}
+                    className="p-2 rounded-xl border border-[#D6D6D6] bg-white text-[#B93832] hover:bg-[#FCE8E8] hover:border-[#EFBABA] disabled:opacity-50 transition-colors"
+                    title={`Delete ${item.quiz_title}`}
+                    aria-label={`Delete ${item.quiz_title}`}
+                  >
+                    <Trash2 className="w-4 h-4" />
+                  </button>
                 </div>
               </div>
             ))}
@@ -170,7 +204,7 @@ export default function QuizHistory() {
       {/* Review Modal */}
       {selectedAttempt && (
         <div className="fixed inset-0 bg-slate-900/40 backdrop-blur-sm z-50 flex items-center justify-center p-4">
-          <div className="bg-white rounded-2xl max-w-3xl w-full max-h-[85vh] flex flex-col p-6 shadow-2xl border border-slate-200">
+          <div className="premium-panel rounded-2xl max-w-3xl w-full max-h-[85vh] flex flex-col p-6 shadow-2xl">
             {/* Header */}
             <div className="flex items-start justify-between pb-4 border-b border-slate-100">
               <div>
@@ -261,7 +295,15 @@ export default function QuizHistory() {
             </div>
 
             {/* Footer */}
-            <div className="pt-3 border-t border-slate-100 flex justify-end">
+            <div className="pt-3 border-t border-slate-100 flex items-center justify-between">
+              <button
+                onClick={() => deleteAttempt(selectedAttempt)}
+                disabled={deletingAttemptId === selectedAttempt.id}
+                className="px-3.5 py-2 rounded-xl border border-[#D6D6D6] bg-white text-[#B93832] hover:bg-[#FCE8E8] hover:border-[#EFBABA] disabled:opacity-50 font-semibold text-xs flex items-center gap-1.5"
+              >
+                <Trash2 className="w-3.5 h-3.5" />
+                Delete Attempt
+              </button>
               <button
                 onClick={closeDetail}
                 className="px-4 py-2 rounded-xl bg-brand-600 text-white font-semibold text-xs hover:bg-brand-700"

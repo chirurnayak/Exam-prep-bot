@@ -17,6 +17,7 @@ import {
   FileCheck2,
   Paperclip,
   X,
+  Trash2,
   LoaderCircle
 } from 'lucide-react';
 import { quizApi, documentsApi } from '../api/client';
@@ -99,6 +100,20 @@ export default function QuizGenerator({ studentInfo }) {
     setSelectedDocumentIds((current) => current.includes(documentId)
       ? current.filter((id) => id !== documentId)
       : [...current, documentId]);
+  };
+
+  const handleDeleteDocument = async (document) => {
+    if (!window.confirm(`Permanently remove "${document.filename}" from ExamMate AI?`)) return;
+
+    setUploadError('');
+    try {
+      await documentsApi.delete(document.id);
+      setDocuments((current) => current.filter((item) => item.id !== document.id));
+      setSelectedDocumentIds((current) => current.filter((id) => id !== document.id));
+    } catch (error) {
+      console.error('Failed to delete study material:', error);
+      setUploadError(error.response?.data?.detail || 'Could not delete this PDF. Please try again.');
+    }
   };
 
   const handleGenerate = async (e) => {
@@ -197,7 +212,7 @@ export default function QuizGenerator({ studentInfo }) {
 
       {/* 1. Configuration & Generation Card */}
       {!activeQuiz && !quizResult && (
-        <div className="bg-white rounded-2xl border border-slate-200/80 shadow-xs p-6">
+        <div className="premium-panel rounded-2xl p-6">
           <h3 className="text-sm font-bold text-slate-900 flex items-center gap-2 mb-4">
             <Sparkles className="w-4 h-4 text-brand-600" />
             Generate a PDF-Grounded Practice Quiz
@@ -256,7 +271,7 @@ export default function QuizGenerator({ studentInfo }) {
                   type="button"
                   onClick={() => fileInputRef.current?.click()}
                   disabled={uploadingFiles}
-                  className="inline-flex items-center justify-center gap-2 rounded-xl border border-brand-200 bg-white px-3.5 py-2 text-xs font-semibold text-brand-700 hover:bg-brand-50 disabled:opacity-50"
+                  className="inline-flex items-center justify-center gap-2 rounded-xl border border-[#C65D21] bg-[#C65D21] px-3.5 py-2 text-xs font-semibold text-white hover:bg-[#A94E1B] disabled:opacity-50"
                 >
                   {uploadingFiles ? <LoaderCircle className="w-4 h-4 animate-spin" /> : <Paperclip className="w-4 h-4" />}
                   {uploadingFiles ? 'Uploading PDFs...' : 'Upload PDF(s)'}
@@ -265,20 +280,31 @@ export default function QuizGenerator({ studentInfo }) {
               {uploadError && <p role="alert" className="mt-3 flex items-center gap-1.5 text-xs text-rose-700"><AlertCircle className="w-4 h-4" />{uploadError}</p>}
               <div className="mt-3 max-h-52 overflow-y-auto divide-y divide-slate-200 rounded-lg border border-slate-200 bg-white">
                 {documents.map((document) => (
-                  <label key={document.id} className="flex cursor-pointer items-center gap-3 px-3 py-2.5 hover:bg-brand-50/50">
+                  <div key={document.id} className="flex items-center gap-3 px-3 py-2.5 hover:bg-brand-50/50">
                     <input
                       type="checkbox"
                       checked={selectedDocumentIds.includes(document.id)}
                       onChange={() => toggleDocument(document.id)}
                       disabled={uploadingFiles || generating}
-                      className="accent-brand-600"
+                      className="accent-brand-600 cursor-pointer"
+                      aria-label={`Use ${document.filename} for the quiz`}
                     />
                     <FileText className="w-4 h-4 shrink-0 text-brand-600" />
                     <span className="min-w-0 flex-1 truncate text-xs font-medium text-slate-700">{document.filename}</span>
                     <span className="text-[10px] text-slate-400">
                       {document.processing_status === 'needs_review' ? 'Text unavailable' : `${document.chunk_count || 0} chunks`}
                     </span>
-                  </label>
+                    <button
+                      type="button"
+                      onClick={() => handleDeleteDocument(document)}
+                      disabled={uploadingFiles || generating}
+                      className="shrink-0 rounded-md p-1.5 text-slate-400 hover:bg-[#FCE8E8] hover:text-[#B93832] disabled:opacity-40"
+                      title={`Remove ${document.filename}`}
+                      aria-label={`Remove ${document.filename}`}
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
                 ))}
                 {documents.length === 0 && <p className="px-3 py-5 text-center text-xs text-slate-400">Upload PDFs to begin.</p>}
               </div>
@@ -303,7 +329,7 @@ export default function QuizGenerator({ studentInfo }) {
               <button
                 type="submit"
                 disabled={generating || uploadingFiles || selectedDocumentIds.length === 0 || !Number.isInteger(Number(questionCount)) || Number(questionCount) < 1 || Number(questionCount) > 30}
-                className="px-6 py-2.5 rounded-xl bg-gradient-to-r from-brand-600 to-brand-500 hover:opacity-95 disabled:opacity-40 text-white font-semibold text-xs shadow-sm shadow-brand-500/20 transition-all flex items-center gap-2"
+                className="px-6 py-2.5 rounded-xl bg-[#C65D21] hover:bg-[#A94E1B] disabled:opacity-40 text-white font-semibold text-xs shadow-sm transition-all flex items-center gap-2"
               >
                 {generating ? (
                   <>
@@ -324,7 +350,7 @@ export default function QuizGenerator({ studentInfo }) {
 
       {/* 2. Interactive Quiz Taking Mode */}
       {activeQuiz && !quizResult && (
-        <div className="bg-white rounded-2xl border border-slate-200/80 shadow-xs p-6 space-y-6">
+        <div className="premium-panel rounded-2xl p-6 space-y-6">
           {/* Header & Progress */}
           <div>
             <div className="flex items-center justify-between pb-3 border-b border-slate-100">
@@ -412,7 +438,7 @@ export default function QuizGenerator({ studentInfo }) {
               <button
                 onClick={handleSubmitQuiz}
                 disabled={submitting}
-                className="px-5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 disabled:opacity-40 text-white text-xs font-semibold shadow-xs flex items-center gap-1.5 transition-colors"
+                className="px-5 py-2 rounded-xl bg-[#B93832] hover:bg-[#8E2824] disabled:opacity-40 text-white text-xs font-semibold shadow-xs flex items-center gap-1.5 transition-colors"
               >
                 {submitting ? 'Submitting...' : 'Submit & Score'}
                 <Check className="w-4 h-4" />
@@ -426,7 +452,7 @@ export default function QuizGenerator({ studentInfo }) {
       {quizResult && (
         <div className="space-y-6">
           {/* Result Summary Card */}
-          <div className="bg-white rounded-2xl border border-slate-200/80 shadow-xs p-6 text-center">
+          <div className="premium-panel rounded-2xl p-6 text-center">
             <div className="inline-flex p-3 rounded-2xl bg-brand-50 text-brand-600 mb-3">
               <Award className="w-10 h-10" />
             </div>
@@ -473,7 +499,7 @@ export default function QuizGenerator({ studentInfo }) {
           </div>
 
           {/* Detailed Question-by-Question Breakdown */}
-          <div className="bg-white rounded-2xl border border-slate-200/80 shadow-xs p-6 space-y-5">
+          <div className="premium-panel rounded-2xl p-6 space-y-5">
             <h4 className="text-sm font-bold text-slate-900 border-b border-slate-100 pb-3">
               Detailed Question Analysis & Explanations
             </h4>
