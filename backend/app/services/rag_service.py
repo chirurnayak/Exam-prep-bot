@@ -62,6 +62,10 @@ class RAGService:
         return self._embedding_model
 
     def _init_db(self):
+        from app.database import engine
+
+        if engine.dialect.name == "postgresql":
+            return
         if self._collection is not None:
             return
         try:
@@ -94,10 +98,44 @@ class RAGService:
 
     def add_document_chunks(self, document_id: int, filename: str, chunks: List[Dict[str, Any]]):
         """
-        Embeds and stores document chunks in ChromaDB.
+        Embeds and stores document chunks in Cloud SQL pgvector or local ChromaDB.
         Each chunk is tagged with doc_id, filename, page_number, chunk_index.
         """
         if not chunks:
+            return
+
+        from app.database import SessionLocal, engine
+        if engine.dialect.name == "postgresql":
+            from app.models import DocumentChunk
+
+            model = self._get_embedding_model()
+            if model is None:
+                logger.warning("Local embedding model unavailable; Cloud SQL keyword fallback will be used.")
+                return
+            try:
+                embeddings = model.encode(
+                    [chunk["content"] for chunk in chunks],
+                    normalize_embeddings=True,
+                ).tolist()
+                db = SessionLocal()
+                try:
+                    rows = (
+                        db.query(DocumentChunk)
+                        .filter_by(document_id=document_id)
+                        .all()
+                    )
+                    embeddings_by_index = {
+                        chunk["chunk_index"]: embedding
+                        for chunk, embedding in zip(chunks, embeddings)
+                    }
+                    for row in rows:
+                        row.embedding = embeddings_by_index.get(row.chunk_index)
+                    db.commit()
+                finally:
+                    db.close()
+                self._query_cache.clear()
+            except Exception:
+                logger.exception("Could not save study-material embeddings to Cloud SQL.")
             return
 
         if self._collection is None:
@@ -145,7 +183,7 @@ class RAGService:
         """
         Retrieves the most semantically relevant text chunks for a query.
         Optionally filters by a specific document_id.
-        Has zero-hang SQLite keyword & semantic fallback.
+        Falls back to keyword retrieval from database chunks when vector retrieval is unavailable.
         """
         cache_key = (query.strip().lower(), document_id, top_k)
         if cache_key in self._query_cache:
@@ -153,8 +191,50 @@ class RAGService:
 
         relevant_chunks = []
 
-        # 1. Try vector retrieval via ChromaDB if available
-        if self._collection is not None:
+        from app.database import engine
+        if engine.dialect.name == "postgresql":
+            try:
+                from app.database import SessionLocal
+                from app.models import Document, DocumentChunk
+
+                model = self._get_embedding_model()
+                if model is not None:
+                    query_embedding = model.encode(
+                        [query],
+                        normalize_embeddings=True,
+                    )[0].tolist()
+                    db = SessionLocal()
+                    try:
+                        distance = DocumentChunk.embedding.cosine_distance(query_embedding)
+                        query_rows = (
+                            db.query(DocumentChunk, Document, distance)
+                            .join(Document, DocumentChunk.document_id == Document.id)
+                            .filter(DocumentChunk.embedding.isnot(None))
+                        )
+                        if document_id is not None:
+                            query_rows = query_rows.filter(
+                                DocumentChunk.document_id == document_id
+                            )
+                        records = query_rows.order_by(distance).limit(top_k).all()
+                        relevant_chunks = [
+                            {
+                                "content": chunk.content,
+                                "document": document.filename,
+                                "page": chunk.page_number,
+                                "distance": float(vector_distance),
+                            }
+                            for chunk, document, vector_distance in records
+                        ]
+                    finally:
+                        db.close()
+                    if relevant_chunks:
+                        self._query_cache[cache_key] = relevant_chunks
+                        return relevant_chunks
+            except Exception:
+                logger.exception("Cloud SQL vector search failed; falling back to keyword search.")
+
+        # Try local ChromaDB when running with SQLite.
+        if engine.dialect.name == "sqlite" and self._collection is not None:
             where_filter = {"document_id": int(document_id)} if document_id else None
             try:
                 model = self._get_embedding_model()
@@ -192,7 +272,7 @@ class RAGService:
             except Exception as e:
                 logger.warning(f"ChromaDB query failed or timed out: {e}. Falling back to SQLite knowledge search.")
 
-        # 2. Fast, robust SQLite chunk search fallback
+        # Fast keyword fallback from persisted document chunks.
         try:
             from app.database import SessionLocal
             from app.models import DocumentChunk, Document
@@ -235,12 +315,17 @@ class RAGService:
 
     def delete_document_chunks(self, document_id: int):
         """
-        Deletes all chunks associated with a document_id from ChromaDB.
+        Deletes Cloud SQL vectors with their source chunks or removes local ChromaDB entries.
         """
+        from app.database import engine
+
         if self._collection is None:
-            self._init_db()
+            if engine.dialect.name == "sqlite":
+                self._init_db()
 
         self._query_cache.clear()
+        if engine.dialect.name == "postgresql":
+            return
         if self._collection is not None:
             try:
                 self._collection.delete(where={"document_id": int(document_id)})

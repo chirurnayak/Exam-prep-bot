@@ -1,4 +1,4 @@
-import shutil
+import logging
 import uuid
 from pathlib import Path
 from fastapi import APIRouter, Depends, HTTPException, UploadFile, File, Form
@@ -6,11 +6,15 @@ from sqlalchemy.orm import Session
 from sqlalchemy import desc
 from app.database import get_db
 from app.models import Document, DocumentChunk
-from app.config import UPLOADS_DIR, MAX_FILE_SIZE_MB
+from app.models import User
+from app.config import MAX_FILE_SIZE_MB
 from app.services.pdf_service import PDFService
 from app.services.rag_service import rag_service
+from app.services.document_storage import document_storage
+from app.security import get_current_user, owned_query
 
 router = APIRouter(prefix="/api/documents", tags=["Study Materials"])
+logger = logging.getLogger(__name__)
 
 @router.get("/")
 def list_documents(
@@ -22,9 +26,10 @@ def list_documents(
     university: str = None,
     scheme: str = None,
     academic_year: str = None,
-    db: Session = Depends(get_db)
+    db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
 ):
-    query = db.query(Document)
+    query = owned_query(db, Document, user)
     if search:
         query = query.filter(Document.filename.ilike(f"%{search}%"))
     if subject:
@@ -73,9 +78,10 @@ def list_document_subjects(
     branch: str = None,
     academic_year: str = None,
     semester: str = None,
-    db: Session = Depends(get_db)
+    db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
 ):
-    query = db.query(Document).filter(Document.education_level == education_level)
+    query = owned_query(db, Document, user).filter(Document.education_level == education_level)
     for field, value in (
         (Document.university, university),
         (Document.scheme, scheme),
@@ -97,12 +103,16 @@ def list_document_subjects(
     return list(subjects.values())
 
 @router.get("/{document_id}")
-def get_document_details(document_id: int, db: Session = Depends(get_db)):
-    doc = db.query(Document).filter(Document.id == document_id).first()
+def get_document_details(
+    document_id: int,
+    db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
+):
+    doc = owned_query(db, Document, user).filter(Document.id == document_id).first()
     if not doc:
         raise HTTPException(status_code=404, detail="Document not found")
     
-    chunks = db.query(DocumentChunk).filter(DocumentChunk.document_id == document_id).order_by(DocumentChunk.chunk_index.asc()).limit(15).all()
+    chunks = owned_query(db, DocumentChunk, user).filter(DocumentChunk.document_id == document_id).order_by(DocumentChunk.chunk_index.asc()).limit(15).all()
     
     return {
         "id": doc.id,
@@ -146,7 +156,8 @@ async def upload_document(
     semester: str = Form(""),
     document_type: str = Form("Notes"),
     module: str = Form(""),
-    db: Session = Depends(get_db)
+    db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
 ):
     if education_level not in {"School", "Engineering"}:
         raise HTTPException(status_code=422, detail="Education level must be School or Engineering.")
@@ -165,38 +176,33 @@ async def upload_document(
         if class_grade not in {f"Class {grade}" for grade in range(6, 13)}:
             raise HTTPException(status_code=422, detail="School materials must use an NCERT class from 6 to 12.")
 
-    if not file.filename.lower().endswith(".pdf"):
+    if not file.filename or not file.filename.lower().endswith(".pdf"):
         raise HTTPException(status_code=400, detail="Only PDF files are supported.")
 
-    # Generate unique filename on disk
+    # Generate a unique local filename or Cloud Storage object name.
     clean_filename = Path(file.filename).name
     unique_name = f"{uuid.uuid4().hex[:8]}_{clean_filename}"
-    saved_path = UPLOADS_DIR / unique_name
-
+    stored_path = None
     try:
-        # Save file to disk
-        with open(saved_path, "wb") as buffer:
-            shutil.copyfileobj(file.file, buffer)
-
-        file_size = saved_path.stat().st_size
-        valid, msg = PDFService.validate_file(saved_path, file_size)
-        if not valid:
-            if saved_path.exists():
-                saved_path.unlink()
-            raise HTTPException(status_code=400, detail=msg)
-
-        # Extract text and chunk using PyMuPDF
-        page_count, chunks_data, _ = PDFService.extract_text_and_chunks(saved_path)
+        pdf_data = await file.read(MAX_FILE_SIZE_MB * 1024 * 1024 + 1)
+        file_size = len(pdf_data)
+        if file_size > MAX_FILE_SIZE_MB * 1024 * 1024:
+            raise HTTPException(
+                status_code=400,
+                detail=f"File size exceeds maximum allowed limit of {MAX_FILE_SIZE_MB}MB.",
+            )
+        page_count, chunks_data, _ = PDFService.extract_text_and_chunks_from_bytes(pdf_data)
 
         if not chunks_data:
             # File might be scanned or image-only
             # Still record document with notice
             page_count = max(page_count, 1)
 
-        # Save document record in SQLite
+        stored_path = document_storage.save_pdf(unique_name, pdf_data)
         doc_record = Document(
             filename=clean_filename,
-            file_path=str(saved_path),
+            owner_id=user.id,
+            file_path=stored_path,
             file_size=file_size,
             page_count=page_count,
             chunk_count=len(chunks_data),
@@ -213,23 +219,23 @@ async def upload_document(
             processing_status="completed" if chunks_data else "needs_review"
         )
         db.add(doc_record)
-        db.commit()
-        db.refresh(doc_record)
+        db.flush()
 
-        # Save chunks in SQLite
         db_chunks = []
         for c in chunks_data:
             db_chunks.append(DocumentChunk(
                 document_id=doc_record.id,
+                owner_id=user.id,
                 chunk_index=c["chunk_index"],
                 page_number=c["page_number"],
                 content=c["content"]
             ))
         if db_chunks:
-            db.bulk_save_objects(db_chunks)
-            db.commit()
+            db.add_all(db_chunks)
+        db.commit()
+        db.refresh(doc_record)
 
-        # Embed and index into ChromaDB
+        # Embed and index into the configured vector store.
         if chunks_data:
             rag_service.add_document_chunks(
                 document_id=doc_record.id,
@@ -257,34 +263,52 @@ async def upload_document(
             "message": f"Successfully processed {page_count} pages and created {len(chunks_data)} knowledge chunks."
         }
 
-    except Exception as e:
-        if saved_path.exists():
+    except HTTPException:
+        db.rollback()
+        if stored_path:
             try:
-                saved_path.unlink()
+                document_storage.delete_pdf(stored_path)
             except Exception:
-                pass
+                logger.exception("Could not remove a partially saved study PDF.")
+        raise
+    except ValueError as e:
+        db.rollback()
+        if stored_path:
+            try:
+                document_storage.delete_pdf(stored_path)
+            except Exception:
+                logger.exception("Could not remove a partially saved study PDF.")
+        raise HTTPException(status_code=400, detail=str(e))
+    except Exception as e:
+        db.rollback()
+        if stored_path:
+            try:
+                document_storage.delete_pdf(stored_path)
+            except Exception:
+                logger.exception("Could not remove a partially saved study PDF.")
         raise HTTPException(status_code=500, detail=f"Failed to process PDF: {str(e)}")
 
 @router.delete("/{document_id}")
-def delete_document(document_id: int, db: Session = Depends(get_db)):
-    doc = db.query(Document).filter(Document.id == document_id).first()
+def delete_document(
+    document_id: int,
+    db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
+):
+    doc = owned_query(db, Document, user).filter(Document.id == document_id).first()
     if not doc:
         raise HTTPException(status_code=404, detail="Document not found")
-
-    file_path = Path(doc.file_path)
-    if file_path.exists() and not file_path.is_file():
-        raise HTTPException(status_code=409, detail="Stored PDF path is not a file.")
 
     try:
         rag_service.delete_document_chunks(document_id)
     except Exception as exc:
         raise HTTPException(status_code=500, detail=f"Could not remove document embeddings: {str(exc)}")
 
-    if file_path.exists():
-        try:
-            file_path.unlink()
-        except OSError as exc:
-            raise HTTPException(status_code=409, detail=f"Could not remove stored PDF: {exc}")
+    try:
+        document_storage.delete_pdf(doc.file_path)
+    except (OSError, ValueError) as exc:
+        raise HTTPException(status_code=409, detail=f"Could not remove stored PDF: {exc}")
+    except Exception as exc:
+        raise HTTPException(status_code=500, detail=f"Could not remove stored PDF: {exc}")
 
     # ORM cascades remove DocumentChunk rows and chat/quiz document associations.
     db.delete(doc)

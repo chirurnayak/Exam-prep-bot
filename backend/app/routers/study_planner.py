@@ -6,8 +6,9 @@ from sqlalchemy.orm import Session
 from sqlalchemy import desc
 
 from app.database import get_db
-from app.models import StudyPlan, StudyTask
+from app.models import StudyPlan, StudyTask, User
 from app.services.curriculum_service import get_scoped_document
+from app.security import get_current_user, owned_query
 
 
 router = APIRouter(prefix="/api/study-planner", tags=["Study Planner"])
@@ -87,13 +88,20 @@ def serialize_plan(plan: StudyPlan):
 
 
 @router.get("/plans")
-def list_plans(db: Session = Depends(get_db)):
-    plans = db.query(StudyPlan).order_by(desc(StudyPlan.updated_at)).all()
+def list_plans(
+    db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
+):
+    plans = owned_query(db, StudyPlan, user).order_by(desc(StudyPlan.updated_at)).all()
     return [serialize_plan(plan) for plan in plans]
 
 
 @router.post("/plans")
-def generate_plan(payload: PlanCreateRequest, db: Session = Depends(get_db)):
+def generate_plan(
+    payload: PlanCreateRequest,
+    db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
+):
     subjects = [subject.strip() for subject in payload.subjects if subject.strip()]
     remaining_topics = [topic.strip() for topic in payload.remaining_topics if topic.strip()]
     if not subjects:
@@ -112,6 +120,7 @@ def generate_plan(payload: PlanCreateRequest, db: Session = Depends(get_db)):
         source_document = get_scoped_document(
             db,
             payload.document_id,
+            owner_id=user.id,
             education_level=payload.education_level,
             class_grade=payload.class_grade if payload.education_level == "School" else payload.academic_year,
             university=payload.university,
@@ -126,6 +135,7 @@ def generate_plan(payload: PlanCreateRequest, db: Session = Depends(get_db)):
             source_document = get_scoped_document(
                 db,
                 payload.document_id,
+                owner_id=user.id,
                 education_level=payload.education_level,
                 class_grade=payload.class_grade,
                 subject=subjects[0] if len(subjects) == 1 else "",
@@ -145,6 +155,7 @@ def generate_plan(payload: PlanCreateRequest, db: Session = Depends(get_db)):
             raise HTTPException(status_code=400, detail=f"Invalid examination date for {subject}.")
 
     plan = StudyPlan(
+        owner_id=user.id,
         title=payload.title,
         education_level=payload.education_level,
         university="VTU" if payload.education_level == "Engineering" else "",
@@ -200,6 +211,7 @@ def generate_plan(payload: PlanCreateRequest, db: Session = Depends(get_db)):
 
             task_type = "Revision" if offset % 5 == 4 else "Practice Quiz" if offset % 4 == 3 else "Study"
             db.add(StudyTask(
+                owner_id=user.id,
                 plan_id=plan.id,
                 subject=subject,
                 topic=topic,
@@ -223,16 +235,25 @@ def generate_plan(payload: PlanCreateRequest, db: Session = Depends(get_db)):
 
 
 @router.get("/plans/{plan_id}")
-def get_plan(plan_id: int, db: Session = Depends(get_db)):
-    plan = db.query(StudyPlan).filter(StudyPlan.id == plan_id).first()
+def get_plan(
+    plan_id: int,
+    db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
+):
+    plan = owned_query(db, StudyPlan, user).filter(StudyPlan.id == plan_id).first()
     if not plan:
         raise HTTPException(status_code=404, detail="Study plan not found")
     return serialize_plan(plan)
 
 
 @router.patch("/tasks/{task_id}")
-def update_task(task_id: int, payload: TaskUpdateRequest, db: Session = Depends(get_db)):
-    task = db.query(StudyTask).filter(StudyTask.id == task_id).first()
+def update_task(
+    task_id: int,
+    payload: TaskUpdateRequest,
+    db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
+):
+    task = owned_query(db, StudyTask, user).filter(StudyTask.id == task_id).first()
     if not task:
         raise HTTPException(status_code=404, detail="Study task not found")
     if payload.status is not None:
@@ -245,13 +266,17 @@ def update_task(task_id: int, payload: TaskUpdateRequest, db: Session = Depends(
         task.start_time = payload.start_time
     db.commit()
     db.refresh(task)
-    plan = db.query(StudyPlan).filter(StudyPlan.id == task.plan_id).first()
+    plan = owned_query(db, StudyPlan, user).filter(StudyPlan.id == task.plan_id).first()
     return serialize_plan(plan)
 
 
 @router.delete("/plans/{plan_id}")
-def delete_plan(plan_id: int, db: Session = Depends(get_db)):
-    plan = db.query(StudyPlan).filter(StudyPlan.id == plan_id).first()
+def delete_plan(
+    plan_id: int,
+    db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
+):
+    plan = owned_query(db, StudyPlan, user).filter(StudyPlan.id == plan_id).first()
     if not plan:
         raise HTTPException(status_code=404, detail="Study plan not found")
     db.delete(plan)

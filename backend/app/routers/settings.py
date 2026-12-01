@@ -2,6 +2,8 @@ from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy.orm import Session
 from app.database import get_db
 from app.models import StudentSetting
+from app.models import User
+from app.security import get_current_user, owned_query, require_ai_user
 from app.schemas import SettingsBase
 from app.config import GEMINI_MODEL
 from app.services.gemini_service import GeminiServiceError, gemini_service
@@ -9,10 +11,13 @@ from app.services.gemini_service import GeminiServiceError, gemini_service
 router = APIRouter(prefix="/api/settings", tags=["Settings"])
 
 @router.get("/")
-def get_settings(db: Session = Depends(get_db)):
-    setting = db.query(StudentSetting).first()
+def get_settings(
+    db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
+):
+    setting = owned_query(db, StudentSetting, user).first()
     if not setting:
-        setting = StudentSetting()
+        setting = StudentSetting(owner_id=user.id)
         db.add(setting)
         db.commit()
         db.refresh(setting)
@@ -35,7 +40,11 @@ def get_settings(db: Session = Depends(get_db)):
     }
 
 @router.post("/")
-def update_settings(payload: SettingsBase, db: Session = Depends(get_db)):
+def update_settings(
+    payload: SettingsBase,
+    db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
+):
     if payload.education_level not in {"School", "Engineering"}:
         raise HTTPException(status_code=422, detail="Education level must be School or Engineering.")
     if payload.education_level == "Engineering" and payload.university.strip().upper() != "VTU":
@@ -45,9 +54,9 @@ def update_settings(payload: SettingsBase, db: Session = Depends(get_db)):
     ):
         raise HTTPException(status_code=422, detail="VTU profile requires a verified scheme, branch, year, and semester.")
 
-    setting = db.query(StudentSetting).first()
+    setting = owned_query(db, StudentSetting, user).first()
     if not setting:
-        setting = StudentSetting()
+        setting = StudentSetting(owner_id=user.id)
         db.add(setting)
 
     setting.student_name = payload.student_name
@@ -84,7 +93,7 @@ def update_settings(payload: SettingsBase, db: Session = Depends(get_db)):
     }
 
 @router.post("/test-gemini")
-async def test_gemini_connection():
+async def test_gemini_connection(user: User = Depends(require_ai_user)):
     try:
         return await gemini_service.test_connection()
     except GeminiServiceError as exc:

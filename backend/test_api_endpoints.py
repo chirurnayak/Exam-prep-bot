@@ -11,6 +11,12 @@ from app.main import app
 async def test_full_pipeline():
     transport = httpx.ASGITransport(app=app)
     async with httpx.AsyncClient(transport=transport, base_url="http://test", timeout=30.0) as client:
+        r = await client.post(
+            "/api/auth/signup",
+            json={"email": "pipeline@example.com", "password": "Strong-Testing-123"},
+        )
+        assert r.status_code == 201, f"Sign-up failed: {r.text}"
+
         print("=== 1. Testing Root & Health ===")
         r = await client.get("/api/health")
         assert r.status_code == 200, f"Health check failed: {r.text}"

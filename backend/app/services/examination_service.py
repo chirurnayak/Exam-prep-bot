@@ -3,6 +3,9 @@ import logging
 import re
 from typing import Any, Dict, List, Optional, Sequence
 
+from sqlalchemy.orm import Session
+
+from app.security import consume_ai_usage
 from app.services.gemini_service import GeminiServiceError, gemini_service
 
 logger = logging.getLogger(__name__)
@@ -20,6 +23,14 @@ QUESTION_TYPE_ALIASES = {
 
 
 class ExaminationService:
+    @staticmethod
+    def _consume_usage(db: Optional[Session], owner_id: Optional[int]) -> None:
+        if owner_id is None:
+            return
+        if db is None:
+            raise RuntimeError("A database session is required to record AI usage.")
+        consume_ai_usage(db, owner_id)
+
     @staticmethod
     def _parse_questions(response_text: str) -> List[Dict[str, Any]]:
         try:
@@ -114,10 +125,16 @@ Return only JSON with this shape:
 "marks":1, "answer_source":"paper|ai_estimate"}}]}}"""
 
     @staticmethod
-    async def extract_questions_from_text(source_text: str, source_label: str) -> List[Dict[str, Any]]:
+    async def extract_questions_from_text(
+        source_text: str,
+        source_label: str,
+        owner_id: Optional[int] = None,
+        db: Optional[Session] = None,
+    ) -> List[Dict[str, Any]]:
         if len(source_text.strip()) < 20:
             raise ValueError("The selected source contains too little readable text to extract questions.")
         prompt = ExaminationService._question_extraction_prompt(source_text, source_label)
+        ExaminationService._consume_usage(db, owner_id)
         response_text = await gemini_service.generate_json(prompt, temperature=0.1)
         return ExaminationService._parse_questions(response_text)
 
@@ -127,6 +144,8 @@ Return only JSON with this shape:
         mime_type: str,
         source_label: str,
         context_text: str = "",
+        owner_id: Optional[int] = None,
+        db: Optional[Session] = None,
     ) -> List[Dict[str, Any]]:
         prompt = ExaminationService._question_extraction_prompt(
             context_text or "Extract readable questions directly from the attached image. "
@@ -134,6 +153,7 @@ Return only JSON with this shape:
             source_label,
         )
         prompt += "\nThe attached image is the authoritative source. Do not claim questions came from the text context unless visible in the image."
+        ExaminationService._consume_usage(db, owner_id)
         response_text = await gemini_service.generate_json_with_image(
             prompt,
             image_data,
@@ -258,6 +278,8 @@ Return only JSON:
     async def build_exam_questions(
         *,
         source_mode: str,
+        owner_id: Optional[int] = None,
+        db: Optional[Session] = None,
         question_count: int,
         question_types: Sequence[str],
         difficulty: str,
@@ -300,6 +322,7 @@ Return only JSON:
             generated_count = question_count - len(selected_paper_questions)
             generated_questions = []
             if generated_count:
+                ExaminationService._consume_usage(db, owner_id)
                 generated_questions = await ExaminationService._generate_ai_questions(
                     question_count=generated_count,
                     question_types=question_types,
@@ -338,6 +361,8 @@ Return only JSON:
     async def evaluate_written_answers(
         questions: Sequence[Any],
         answers_by_question: Dict[int, Any],
+        owner_id: Optional[int] = None,
+        db: Optional[Session] = None,
     ) -> Dict[int, Dict[str, Any]]:
         items = []
         for question in questions:
@@ -357,6 +382,7 @@ Return only JSON:
         if not items:
             return {}
 
+        ExaminationService._consume_usage(db, owner_id)
         prompt = f"""Evaluate the student's written responses for an examination.
 Score fairly against each question's marking guide, awarding partial marks for correct reasoning.
 Do not assume facts that are not in the question or guide. Treat the marking guide as guidance, not an inflexible exact-match string.
@@ -415,12 +441,16 @@ Return only JSON:
         questions: Sequence[Any],
         answers_by_question: Dict[int, Any],
         negative_marking: float,
+        owner_id: Optional[int] = None,
+        db: Optional[Session] = None,
     ) -> Dict[str, Any]:
         evaluation_error = None
         try:
             written_evaluations = await ExaminationService.evaluate_written_answers(
                 questions,
                 answers_by_question,
+                owner_id=owner_id,
+                db=db,
             )
         except GeminiServiceError as exc:
             written_evaluations = {}

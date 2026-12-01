@@ -56,9 +56,9 @@
 | Layer | Technologies |
 | :--- | :--- |
 | **Frontend** | React 18, Vite, Tailwind CSS, Axios, React Router v7, Lucide Icons, React Markdown |
-| **Backend** | Python 3.11, FastAPI, Uvicorn, Pydantic, SQLAlchemy ORM, SQLite |
+| **Backend** | Python 3.11, FastAPI, Uvicorn, Pydantic, SQLAlchemy ORM, SQLite (local) / PostgreSQL (Cloud Run) |
 | **PDF Extraction** | PyMuPDF (`pymupdf` / `fitz`) with page-level chunking |
-| **Vector DB / RAG**| ChromaDB, Sentence Transformers (`all-MiniLM-L6-v2`), SQLite hybrid retrieval |
+| **Vector DB / RAG**| ChromaDB + SQLite retrieval (local), pgvector + PostgreSQL retrieval (Cloud Run), Sentence Transformers (`all-MiniLM-L6-v2`) |
 | **AI Inference** | Google Gemini API (`google-genai`, configurable Gemini Flash model) |
 
 ---
@@ -166,41 +166,118 @@ d:\AI\chatbot\
 
 ## 🔒 API Key & Data Handling
 
-- `GEMINI_API_KEY` is read only by the backend from `backend/.env` locally or the backend service environment on Render; it is not returned by any API or stored in browser storage.
+- `GEMINI_API_KEY` is read only by the backend from `backend/.env` locally or the backend service environment/Secret Manager in production; it is not returned by any API or stored in browser storage.
 - Chat questions, selected PDF excerpts, and quiz-generation context are sent to Google's Gemini API to generate responses.
 - Examination question generation, source extraction, and written-answer evaluation are sent to the configured Gemini model. Uploaded question-paper files are not retained by the examination upload flow; extracted questions and exam progress are stored in the local SQLite database.
 - `.env` files and uploaded PDFs are excluded from Git.
 
 ---
 
-## 🚀 Deploying on Render
+## 🚀 Deploying on Vercel + Render (free demo)
 
-The repository includes a root-level `render.yaml` Blueprint for two Render services:
+The root `render.yaml` defines a free Render web service for FastAPI. `frontend/vercel.json` sends `/api/*` requests through Vercel to `https://exam-prep-bot-api.onrender.com/api/*` and routes other requests to the React app. If Render assigns a different service URL, update the API rewrite target before deploying the frontend.
 
-- **API:** FastAPI/Uvicorn, with `backend` as its root directory.
-- **Frontend:** React/Vite static site, with `frontend` as its root directory.
+1. Import the GitHub repository into Vercel, set the root directory to `frontend`, and deploy with the Vite preset, `npm ci`, `npm run build`, and `dist` output.
+2. Connect the same repository to Render and create a Blueprint from `render.yaml`. Set `GEMINI_API_KEY` in the Render API service's environment using the Google AI Studio key. Set `FRONTEND_ORIGINS` to the exact deployed Vercel site origin (scheme and hostname only, no path or trailing slash).
+3. If Render assigns a different service URL than the configured rewrite target, update `frontend/vercel.json` and redeploy Vercel. The proxy keeps the browser session cookie same-origin; no `VITE_API_BASE_URL` or Gemini key is needed on Vercel.
+4. Verify the API at `https://YOUR_RENDER_SERVICE.onrender.com/api/health`, then open the Vercel site and create an account. Passwords must be at least 12 characters.
 
-To deploy, push the project to your GitHub repository yourself, then in Render choose **New → Blueprint**, connect that repository, and apply the configuration from `render.yaml`. The API build installs `backend/requirements.txt`; the frontend build runs `npm ci && npm run build` and publishes `frontend/dist`. The API starts with Uvicorn bound to `0.0.0.0:$PORT` and exposes `/api/health` for health checks.
+The Render Blueprint sets `APP_ENV=production` so session cookies are Secure and HttpOnly. Only the API reads `GEMINI_API_KEY`; never put it in frontend code, a `VITE_` variable, or GitHub. The API applies default quotas of 20 AI operations per account per day and 100 total per day.
 
-Set `GEMINI_API_KEY` in the **API service's Render environment settings**. Use the key from Google AI Studio; do not put it in `frontend`, a `VITE_` variable, or a committed file. `GEMINI_MODEL` defaults to `gemini-3.5-flash-lite`. The frontend receives the backend API URL in the build-time `VITE_API_BASE_URL` variable. The API's `FRONTEND_ORIGINS` setting allows only the configured Render frontend origin (local Vite origins are allowed by default for development).
+This is a temporary demo configuration: Render's free filesystem is ephemeral and the free service may sleep when idle. SQLite users/sessions, uploaded PDFs, Chroma indexes, and usage counters can be lost when the service restarts or redeploys; local data is not imported. Do not use this setup for sensitive or irreplaceable records. PDF text remains in SQLite and the app can fall back to keyword retrieval if local vector embeddings are unavailable; semantic retrieval depends on the embedding model fitting the free instance's resources. Persistent storage, reliable backups, and scaling require a separate paid or managed database/object-storage setup, which this configuration does not create.
 
-The Blueprint uses a persistent disk mounted at `/var/data`, configured as `DATA_DIR`. SQLite (`exammate.db`), uploaded study PDFs, and the ChromaDB data directory are stored there so they survive service restarts and deploys. Persistent disks require a paid web-service plan and keep this app to a single backend instance; SQLite and a local disk are not suitable for horizontal scaling. Increase the disk size if the stored PDFs and indexes need more space. A new Render disk starts empty: local database rows, PDFs, and vector indexes are not automatically copied from your computer or GitHub. Migrate any existing data separately and securely if you need it in production.
+## ☁️ Deploying the API on Cloud Run and the frontend on Vercel
 
-Study-material text chunks are stored in SQLite and the RAG service has a SQLite keyword-search fallback if local vector embeddings are unavailable. This keeps uploads and material-grounded lookups usable on a fresh instance; semantic retrieval requires the embedding model to be available in the server's local model cache. For multiple backend instances or managed backups, migrate SQLite and local file storage to PostgreSQL and object storage before scaling.
+The Cloud Run backend uses the root [`Dockerfile`](./Dockerfile) and the Vercel frontend uses the existing Vite app in `frontend`. This deployment keeps Gemini credentials on the server and uses managed storage for data that must survive Cloud Run instance restarts:
 
-### Render service settings
+- **Cloud SQL for PostgreSQL + pgvector:** application records, study-material chunks, and semantic embeddings.
+- **Cloud Storage:** uploaded study-material PDFs.
+- **Secret Manager:** the Gemini API key.
+- **Cloud Run:** FastAPI API container; the app listens on `0.0.0.0:$PORT`.
+- **Vercel:** React/Vite static site; SPA routes fall back to `index.html`.
 
-| Service | Root directory | Build command | Start command / publish directory |
+The container build downloads the default `all-MiniLM-L6-v2` embedding model into the image so semantic retrieval can work without a writable local model cache. Cloud Run's local filesystem is otherwise treated as temporary. Keep `GCS_BUCKET` set in production; leaving it empty selects local file storage, which is not durable on Cloud Run.
+
+### Deployment settings
+
+| Service | Root / source | Build | Start / output |
 | --- | --- | --- | --- |
-| API web service | `backend` | `pip install -r requirements.txt` | `uvicorn app.main:app --host 0.0.0.0 --port $PORT` |
-| Frontend static site | `frontend` | `npm ci && npm run build` | Publish directory: `dist` |
+| Cloud Run API | Repository root (`.`) | `gcloud builds submit --tag REGION-docker.pkg.dev/PROJECT_ID/exammate/exammate-api .` | Dockerfile starts `uvicorn app.main:app --host 0.0.0.0 --port ${PORT:-8080}`; health endpoint `/api/health` |
+| Vercel frontend | `frontend` | `npm ci` then `npm run build` | Publish directory: `dist` |
 
-| Service | Environment variable | Value |
-| --- | --- | --- |
-| API | `GEMINI_API_KEY` | Your Google AI Studio key; set only in the Render API service's environment |
-| API | `GEMINI_MODEL` | `gemini-3.5-flash-lite` |
-| API | `FRONTEND_ORIGINS` | `https://exam-prep-bot-web.onrender.com` |
-| API | `DATA_DIR` | `/var/data` |
-| Frontend | `VITE_API_BASE_URL` | `https://exam-prep-bot-api.onrender.com/api` |
+Set these Cloud Run environment values: `GCS_BUCKET`, `GEMINI_MODEL`, and `FRONTEND_ORIGINS`. Map `DATABASE_URL` and `GEMINI_API_KEY` from Secret Manager. For same-origin session cookies, keep the frontend API base as `/api` and change the API rewrite in `frontend/vercel.json` to target the Cloud Run URL. Cloud Run provides `PORT`; do not hardcode a localhost port.
 
-The Blueprint sets `PYTHON_VERSION=3.11.11`, `GEMINI_MODEL=gemini-3.5-flash-lite`, `DATA_DIR=/var/data`, and the frontend/backend URLs used for CORS and API requests. Confirm the service names and their `.onrender.com` URLs match those values if you rename either service. If you use custom domains, update both `FRONTEND_ORIGINS` and `VITE_API_BASE_URL`, then redeploy the frontend so Vite rebuilds with the new API URL.
+### One-time Google Cloud setup
+
+1. Select a Google Cloud project, enable billing, and enable the **Cloud Run**, **Cloud Build**, **Artifact Registry**, **Cloud SQL Admin**, **Secret Manager**, and **Cloud Storage** APIs.
+2. Create a Cloud SQL **PostgreSQL** instance and database, and create a database user. Give the Cloud Run runtime service account the **Cloud SQL Client** role. The app enables the `vector` extension on startup and creates its tables; the database user must be allowed to create that extension. The SQL instance should be in the same region as Cloud Run.
+3. Create a private Cloud Storage bucket in the same region and give the Cloud Run runtime service account **Storage Object User** on that bucket.
+4. Create a Secret Manager secret named `gemini-api-key` containing the Google AI Studio key. Grant the Cloud Run runtime service account **Secret Manager Secret Accessor** for that secret. Do not put the key in Vercel or a `VITE_` variable.
+5. Create an Artifact Registry Docker repository (for example `exammate`) in the target region.
+
+Create the runtime identity and grant it access to the database, private bucket, and both secrets. Create `gemini-api-key` and `cloudsql-database-url` in Secret Manager and add their secret values through the Google Cloud Console; the latter's value is the `DATABASE_URL` format shown below.
+
+```powershell
+gcloud iam service-accounts create exammate-runtime --project=PROJECT_ID
+gcloud projects add-iam-policy-binding PROJECT_ID `
+  --member=serviceAccount:exammate-runtime@PROJECT_ID.iam.gserviceaccount.com `
+  --role=roles/cloudsql.client
+gcloud storage buckets add-iam-policy-binding gs://YOUR_BUCKET_NAME `
+  --member=serviceAccount:exammate-runtime@PROJECT_ID.iam.gserviceaccount.com `
+  --role=roles/storage.objectUser
+gcloud secrets add-iam-policy-binding gemini-api-key `
+  --member=serviceAccount:exammate-runtime@PROJECT_ID.iam.gserviceaccount.com `
+  --role=roles/secretmanager.secretAccessor
+gcloud secrets add-iam-policy-binding cloudsql-database-url `
+  --member=serviceAccount:exammate-runtime@PROJECT_ID.iam.gserviceaccount.com `
+  --role=roles/secretmanager.secretAccessor
+```
+
+The database URL uses the Cloud SQL Unix socket. Copy [`backend/.env.cloudrun.example`](./backend/.env.cloudrun.example) as a reference, not as a file to commit with credentials. URL-encode special characters in the database password:
+
+```text
+postgresql+psycopg://DB_USER:URL_ENCODED_PASSWORD@/DB_NAME?host=/cloudsql/PROJECT_ID:REGION:INSTANCE_NAME
+```
+
+Attach the Cloud SQL instance to the Cloud Run service using the same `PROJECT_ID:REGION:INSTANCE_NAME` connection name. For existing local data, do not point Cloud Run at a copy of the SQLite file: export/migrate the SQLite records, copy existing PDFs to the bucket, update their `file_path` values to `gs://BUCKET/OBJECT`, and import the document chunks before switching users over. `create_all` is not a data migration. Existing Chroma indexes are not imported; embeddings are rebuilt from stored chunks when documents are uploaded again, or can be backfilled separately.
+
+### Build and deploy the API
+
+Run these commands from the repository root after substituting your project and region values. The commands create/build/deploy resources only when you choose to run them; no deployment has been performed as part of this preparation.
+
+```powershell
+gcloud config set project PROJECT_ID
+gcloud artifacts repositories create exammate --repository-format=docker --location=REGION
+gcloud builds submit --tag REGION-docker.pkg.dev/PROJECT_ID/exammate/exammate-api .
+gcloud run deploy exammate-api `
+  --image REGION-docker.pkg.dev/PROJECT_ID/exammate/exammate-api `
+  --region REGION `
+  --allow-unauthenticated `
+  --add-cloudsql-instances PROJECT_ID:REGION:INSTANCE_NAME `
+  --service-account exammate-runtime@PROJECT_ID.iam.gserviceaccount.com `
+  --set-env-vars "GCS_BUCKET=YOUR_BUCKET_NAME,GEMINI_MODEL=gemini-3.5-flash-lite,FRONTEND_ORIGINS=https://YOUR_VERCEL_DOMAIN" `
+  --set-secrets "DATABASE_URL=cloudsql-database-url:latest,GEMINI_API_KEY=gemini-api-key:latest" `
+  --memory 2Gi `
+  --cpu 2 `
+  --concurrency 2 `
+  --timeout 900
+```
+
+The Cloud Run service is network-public, while application APIs require a signed-in account (except health and account-creation/sign-out routes). After deployment, copy the service URL (for example `https://exammate-api-....run.app`) and verify `https://YOUR_CLOUD_RUN_URL/api/health` returns `{"status":"ok"}`. Adjust CPU, memory, concurrency, and request timeout for your workload.
+
+### Deploy the frontend on Vercel
+
+Import the same GitHub repository into Vercel and set:
+
+| Setting | Value |
+| --- | --- |
+| Framework preset | Vite |
+| Root directory | `frontend` |
+| Install command | `npm ci` |
+| Build command | `npm run build` |
+| Output directory | `dist` |
+| API base | `/api` (proxied by the Vercel rewrite to Cloud Run) |
+
+Set Cloud Run's `FRONTEND_ORIGINS` to the exact deployed Vercel origin (scheme and hostname only, no `/api` or trailing slash), for example `https://your-project.vercel.app`, and redeploy Cloud Run. Vercel preview deployments use different origins; add only the preview origins you intend to support to the comma-separated `FRONTEND_ORIGINS` value and allow them in the Vercel rewrite configuration.
+
+Cloud SQL and Cloud Storage are required for persistent production records and PDFs. If you deploy without them, the current SQLite database, Chroma data, and local uploads remain local-development-only and can be lost when a Cloud Run instance is replaced. Do not scale multiple instances against a local SQLite database or local files.

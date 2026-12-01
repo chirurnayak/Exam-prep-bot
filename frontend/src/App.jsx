@@ -8,11 +8,14 @@ import QuizGenerator from './pages/QuizGenerator';
 import QuizHistory from './pages/QuizHistory';
 import Examinations from './pages/Examinations';
 import Settings from './pages/Settings';
-import { settingsApi } from './api/client';
+import AuthPage from './pages/AuthPage';
+import { authApi, settingsApi } from './api/client';
 
 function AppContent() {
   const location = useLocation();
   const [mobileOpen, setMobileOpen] = useState(false);
+  const [auth, setAuth] = useState({ loading: true, user: null, error: '' });
+  const [signOutError, setSignOutError] = useState('');
   const [studentInfo, setStudentInfo] = useState({
     student_name: 'Student',
     target_class: 'Class 10',
@@ -27,15 +30,12 @@ function AppContent() {
   });
   const [geminiStatus, setGeminiStatus] = useState({
     connected: false,
-    message: 'Checking Gemini API connection...',
+    message: 'Use Settings to check the Gemini API connection.',
   });
 
   const fetchGlobalSettings = async () => {
     try {
-      const [settings, connection] = await Promise.all([
-        settingsApi.get(),
-        settingsApi.testGemini(),
-      ]);
+      const settings = await settingsApi.get();
       setStudentInfo({
         student_name: settings.data.student_name,
         target_class: settings.data.target_class,
@@ -48,6 +48,14 @@ function AppContent() {
         semester: settings.data.semester,
         subjects: settings.data.subjects,
       });
+    } catch (err) {
+      console.error(err);
+    }
+  };
+
+  const refreshGeminiStatus = async () => {
+    try {
+      const connection = await settingsApi.testGemini();
       setGeminiStatus(connection.data);
     } catch (err) {
       console.error(err);
@@ -59,8 +67,55 @@ function AppContent() {
   };
 
   useEffect(() => {
-    fetchGlobalSettings();
+    authApi.me()
+      .then((response) => {
+        setAuth({ loading: false, user: response.data, error: '' });
+        fetchGlobalSettings();
+      })
+      .catch((err) => {
+        if (err.response?.status === 401) {
+          setAuth({ loading: false, user: null, error: '' });
+        } else {
+          setAuth({
+            loading: false,
+            user: null,
+            error: err.response?.data?.detail || 'Could not connect to the service.',
+          });
+        }
+      });
   }, []);
+
+  const handleSignOut = async () => {
+    setSignOutError('');
+    try {
+      await authApi.signOut();
+      setAuth({ loading: false, user: null, error: '' });
+    } catch (err) {
+      console.error(err);
+      setSignOutError('Could not sign out. Please try again.');
+    }
+  };
+
+  if (auth.loading) {
+    return <div className="min-h-screen bg-[#F1F1F1] flex items-center justify-center text-slate-600">Loading your workspace...</div>;
+  }
+  if (!auth.user) {
+    return (
+      <>
+        {auth.error && (
+          <div role="alert" className="fixed top-3 left-1/2 z-10 -translate-x-1/2 rounded-lg bg-red-50 px-4 py-2 text-sm text-red-700 shadow">
+            {auth.error}
+          </div>
+        )}
+        <AuthPage
+          onAuthenticated={(user) => {
+            setAuth({ loading: false, user, error: '' });
+            fetchGlobalSettings();
+          }}
+        />
+      </>
+    );
+  }
 
   const getPageMeta = () => {
     switch (location.pathname) {
@@ -111,6 +166,8 @@ function AppContent() {
         mobileOpen={mobileOpen}
         setMobileOpen={setMobileOpen}
         studentInfo={studentInfo}
+        onSignOut={handleSignOut}
+        signOutError={signOutError}
       />
 
       {/* Main App Container */}
@@ -120,7 +177,7 @@ function AppContent() {
           subtitle={meta.subtitle}
           onToggleMobile={() => setMobileOpen(!mobileOpen)}
           geminiStatus={geminiStatus}
-          onRefreshStatus={fetchGlobalSettings}
+          onRefreshStatus={refreshGeminiStatus}
         />
 
         <main className="flex-1 p-4 sm:p-6 lg:p-8 overflow-y-auto">

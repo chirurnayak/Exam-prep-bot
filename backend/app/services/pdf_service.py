@@ -21,6 +21,24 @@ class PDFService:
         Returns: (page_count, chunks_list, full_text_preview)
         """
         doc = fitz.open(str(file_path))
+        try:
+            return PDFService._extract_text_and_chunks(doc)
+        finally:
+            doc.close()
+
+    @staticmethod
+    def extract_text_and_chunks_from_bytes(pdf_data: bytes) -> Tuple[int, List[Dict[str, Any]], str]:
+        try:
+            doc = fitz.open(stream=pdf_data, filetype="pdf")
+        except fitz.FileDataError as exc:
+            raise ValueError("The uploaded PDF is invalid or unreadable.") from exc
+        try:
+            return PDFService._extract_text_and_chunks(doc)
+        finally:
+            doc.close()
+
+    @staticmethod
+    def _extract_text_and_chunks(doc) -> Tuple[int, List[Dict[str, Any]], str]:
         page_count = len(doc)
         all_chunks: List[Dict[str, Any]] = []
         full_text_preview = ""
@@ -76,7 +94,6 @@ class PDFService:
                 if start >= text_len or end >= text_len:
                     break
 
-        doc.close()
         return page_count, all_chunks, full_text_preview
 
     @staticmethod

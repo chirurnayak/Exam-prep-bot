@@ -3,36 +3,20 @@ services:
     name: exam-prep-bot-api
     runtime: python
     rootDir: backend
-    plan: standard
+    plan: free
     buildCommand: pip install -r requirements.txt
     startCommand: uvicorn app.main:app --host 0.0.0.0 --port $PORT
     healthCheckPath: /api/health
-    disk:
-      name: exam-prep-bot-data
-      mountPath: /var/data
-      sizeGB: 10
     envVars:
       - key: PYTHON_VERSION
         value: 3.11.11
       - key: DATA_DIR
-        value: /var/data
+        value: /tmp/exammate-data
+      - key: APP_ENV
+        value: production
       - key: GEMINI_API_KEY
         sync: false
       - key: GEMINI_MODEL
         value: gemini-3.5-flash-lite
       - key: FRONTEND_ORIGINS
-        value: https://exam-prep-bot-web.onrender.com
-
-  - type: web
-    name: exam-prep-bot-web
-    runtime: static
-    rootDir: frontend
-    buildCommand: npm ci && npm run build
-    staticPublishPath: dist
-    routes:
-      - type: rewrite
-        source: /*
-        destination: /index.html
-    envVars:
-      - key: VITE_API_BASE_URL
-        value: https://exam-prep-bot-api.onrender.com/api
+        sync: false

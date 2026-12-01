@@ -7,6 +7,7 @@ from app.models import Document
 def get_scoped_document(
     db: Session,
     document_id: int,
+    owner_id: int,
     *,
     education_level: str,
     class_grade: str = "",
@@ -17,7 +18,11 @@ def get_scoped_document(
     semester: str = "",
     subject: str = "",
 ) -> Document:
-    document = db.query(Document).filter(Document.id == document_id).first()
+    document = (
+        db.query(Document)
+        .filter(Document.id == document_id, Document.owner_id == owner_id)
+        .first()
+    )
     if not document:
         raise HTTPException(status_code=404, detail="Selected study material not found.")
     if document.education_level != education_level:

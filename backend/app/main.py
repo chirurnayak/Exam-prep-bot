@@ -1,11 +1,19 @@
 import os
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
-from app.database import engine, Base, run_sqlite_migrations
-from app.routers import dashboard, chat, documents, quizzes, examinations, settings, study_planner, timetable
+from app.database import (
+    engine,
+    Base,
+    create_database_extensions,
+    run_postgresql_migrations,
+    run_sqlite_migrations,
+)
+from app.routers import auth, dashboard, chat, documents, quizzes, examinations, settings, study_planner, timetable
 
 # Create all database tables
+create_database_extensions()
 Base.metadata.create_all(bind=engine)
+run_postgresql_migrations()
 run_sqlite_migrations()
 
 app = FastAPI(
@@ -23,6 +31,16 @@ frontend_origins = [
     if origin.strip()
 ]
 
+
+@app.middleware("http")
+async def validate_browser_origin(request, call_next):
+    if request.method in {"POST", "PUT", "PATCH", "DELETE"}:
+        origin = request.headers.get("origin")
+        if origin and origin.rstrip("/") not in frontend_origins:
+            return JSONResponse(status_code=403, content={"detail": "Request origin is not allowed."})
+    return await call_next(request)
+
+
 app.add_middleware(
     CORSMiddleware,
     allow_origins=frontend_origins,
@@ -37,6 +55,7 @@ from starlette.responses import JSONResponse
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
 # Include routers
+app.include_router(auth.router)
 app.include_router(dashboard.router)
 app.include_router(chat.router)
 app.include_router(documents.router)

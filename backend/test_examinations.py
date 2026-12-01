@@ -63,6 +63,11 @@ class ExaminationApiTests(unittest.IsolatedAsyncioTestCase):
             transport=httpx.ASGITransport(app=app),
             base_url="http://test",
         )
+        signed_up = await self.client.post(
+            "/api/auth/signup",
+            json={"email": "student@example.com", "password": "Strong-Testing-123"},
+        )
+        self.assertEqual(signed_up.status_code, 201, signed_up.text)
 
     async def asyncTearDown(self):
         await self.client.aclose()
@@ -90,6 +95,59 @@ class ExaminationApiTests(unittest.IsolatedAsyncioTestCase):
         ):
             response = await self.client.post("/api/examinations/", json=exam_payload)
         return response
+
+    async def test_examination_and_attempts_are_private_to_the_owner(self):
+        created = await self.create_exam()
+        self.assertEqual(created.status_code, 200, created.text)
+        started = await self.client.post(f"/api/examinations/{created.json()['id']}/start")
+        self.assertEqual(started.status_code, 200, started.text)
+
+        unauthenticated = httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=app),
+            base_url="http://test",
+        )
+        second_user = httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=app),
+            base_url="http://test",
+        )
+        try:
+            response = await unauthenticated.get("/api/examinations/")
+            self.assertEqual(response.status_code, 401)
+
+            response = await second_user.post(
+                "/api/auth/signup",
+                json={"email": "another@example.com", "password": "Another-Testing-123"},
+            )
+            self.assertEqual(response.status_code, 201, response.text)
+            self.assertEqual((await second_user.get("/api/examinations/")).json(), [])
+            self.assertEqual(
+                (await second_user.get(f"/api/examinations/detail/{created.json()['id']}")).status_code,
+                404,
+            )
+            self.assertEqual(
+                (await second_user.get(
+                    f"/api/examinations/attempts/{started.json()['attempt_id']}"
+                )).status_code,
+                404,
+            )
+        finally:
+            await unauthenticated.aclose()
+            await second_user.aclose()
+
+    async def test_session_can_be_signed_out_and_ai_routes_enforce_quota(self):
+        current = await self.client.get("/api/auth/me")
+        self.assertEqual(current.status_code, 200, current.text)
+
+        with patch("app.security.GEMINI_DAILY_LIMIT_PER_USER", 0):
+            limited = await self.client.post("/api/settings/test-gemini")
+            self.assertEqual(limited.status_code, 429, limited.text)
+            settings = await self.client.get("/api/settings/")
+            self.assertEqual(settings.status_code, 200, settings.text)
+
+        signed_out = await self.client.post("/api/auth/signout")
+        self.assertEqual(signed_out.status_code, 200, signed_out.text)
+        current = await self.client.get("/api/auth/me")
+        self.assertEqual(current.status_code, 401)
 
     async def test_mcq_attempt_autosaves_submits_read_only_and_appears_in_history(self):
         created = await self.create_exam()

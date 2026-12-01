@@ -1,7 +1,40 @@
 import datetime
 from sqlalchemy import Column, Integer, String, Text, DateTime, ForeignKey, Float, Boolean, JSON, Table, UniqueConstraint
 from sqlalchemy.orm import relationship
+from pgvector.sqlalchemy import Vector
 from app.database import Base
+
+
+class User(Base):
+    __tablename__ = "users"
+
+    id = Column(Integer, primary_key=True, index=True)
+    email = Column(String(254), nullable=False, unique=True, index=True)
+    password_hash = Column(String(512), nullable=False)
+    created_at = Column(DateTime, default=datetime.datetime.utcnow, nullable=False)
+
+
+class AuthSession(Base):
+    __tablename__ = "auth_sessions"
+
+    id = Column(Integer, primary_key=True, index=True)
+    user_id = Column(Integer, ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True)
+    token_hash = Column(String(64), nullable=False, unique=True, index=True)
+    created_at = Column(DateTime, default=datetime.datetime.utcnow, nullable=False)
+    expires_at = Column(DateTime, nullable=False, index=True)
+
+
+class AIUsage(Base):
+    __tablename__ = "ai_usage"
+    __table_args__ = (
+        UniqueConstraint("scope", "usage_date", name="uq_ai_usage_scope_date"),
+    )
+
+    id = Column(Integer, primary_key=True, index=True)
+    scope = Column(String(32), nullable=False)
+    usage_date = Column(String(10), nullable=False)
+    request_count = Column(Integer, nullable=False, default=0)
+
 
 chat_conversation_documents = Table(
     "chat_conversation_documents",
@@ -21,6 +54,7 @@ class StudentSetting(Base):
     __tablename__ = "student_settings"
 
     id = Column(Integer, primary_key=True, index=True)
+    owner_id = Column(Integer, ForeignKey("users.id", ondelete="CASCADE"), nullable=True, unique=True, index=True)
     student_name = Column(String(100), default="Student")
     target_class = Column(String(50), default="Class 10")
     favorite_subject = Column(String(50), default="Science")
@@ -39,6 +73,7 @@ class Document(Base):
     __tablename__ = "documents"
 
     id = Column(Integer, primary_key=True, index=True)
+    owner_id = Column(Integer, ForeignKey("users.id", ondelete="CASCADE"), nullable=True, index=True)
     filename = Column(String(255), nullable=False)
     file_path = Column(String(500), nullable=False)
     file_size = Column(Integer, nullable=False)
@@ -66,11 +101,13 @@ class DocumentChunk(Base):
     __tablename__ = "document_chunks"
 
     id = Column(Integer, primary_key=True, index=True)
+    owner_id = Column(Integer, ForeignKey("users.id", ondelete="CASCADE"), nullable=True, index=True)
     document_id = Column(Integer, ForeignKey("documents.id", ondelete="CASCADE"), nullable=False)
     chunk_index = Column(Integer, nullable=False)
     page_number = Column(Integer, nullable=False)
     content = Column(Text, nullable=False)
     vector_id = Column(String(100), nullable=True)
+    embedding = Column(Vector(384).with_variant(JSON(), "sqlite"), nullable=True)
 
     document = relationship("Document", back_populates="chunks")
 
@@ -78,6 +115,7 @@ class ChatConversation(Base):
     __tablename__ = "chat_conversations"
 
     id = Column(Integer, primary_key=True, index=True)
+    owner_id = Column(Integer, ForeignKey("users.id", ondelete="CASCADE"), nullable=True, index=True)
     title = Column(String(200), default="New Study Session")
     document_id = Column(Integer, ForeignKey("documents.id", ondelete="SET NULL"), nullable=True)
     subject = Column(String(100), default="General")
@@ -100,6 +138,7 @@ class ChatMessage(Base):
     __tablename__ = "chat_messages"
 
     id = Column(Integer, primary_key=True, index=True)
+    owner_id = Column(Integer, ForeignKey("users.id", ondelete="CASCADE"), nullable=True, index=True)
     conversation_id = Column(Integer, ForeignKey("chat_conversations.id", ondelete="CASCADE"), nullable=False)
     sender = Column(String(20), nullable=False)  # 'user' or 'assistant'
     content = Column(Text, nullable=False)
@@ -113,6 +152,7 @@ class Quiz(Base):
     __tablename__ = "quizzes"
 
     id = Column(Integer, primary_key=True, index=True)
+    owner_id = Column(Integer, ForeignKey("users.id", ondelete="CASCADE"), nullable=True, index=True)
     title = Column(String(255), nullable=False)
     subject = Column(String(100), default="General")
     class_grade = Column(String(50), default="Class 10")
@@ -139,6 +179,7 @@ class QuizQuestion(Base):
     __tablename__ = "quiz_questions"
 
     id = Column(Integer, primary_key=True, index=True)
+    owner_id = Column(Integer, ForeignKey("users.id", ondelete="CASCADE"), nullable=True, index=True)
     quiz_id = Column(Integer, ForeignKey("quizzes.id", ondelete="CASCADE"), nullable=False)
     question_text = Column(Text, nullable=False)
     question_type = Column(String(50), default="mcq")  # mcq, true_false, short_answer
@@ -153,6 +194,7 @@ class QuizAttempt(Base):
     __tablename__ = "quiz_attempts"
 
     id = Column(Integer, primary_key=True, index=True)
+    owner_id = Column(Integer, ForeignKey("users.id", ondelete="CASCADE"), nullable=True, index=True)
     quiz_id = Column(Integer, ForeignKey("quizzes.id", ondelete="CASCADE"), nullable=False)
     score = Column(Float, nullable=False)
     total_marks = Column(Integer, nullable=False)
@@ -168,6 +210,7 @@ class Examination(Base):
     __tablename__ = "examinations"
 
     id = Column(Integer, primary_key=True, index=True)
+    owner_id = Column(Integer, ForeignKey("users.id", ondelete="CASCADE"), nullable=True, index=True)
     title = Column(String(200), nullable=False)
     subject = Column(String(100), nullable=False)
     topic = Column(String(500), default="")
@@ -200,6 +243,7 @@ class ExaminationQuestion(Base):
     __tablename__ = "examination_questions"
 
     id = Column(Integer, primary_key=True, index=True)
+    owner_id = Column(Integer, ForeignKey("users.id", ondelete="CASCADE"), nullable=True, index=True)
     examination_id = Column(Integer, ForeignKey("examinations.id", ondelete="CASCADE"), nullable=False)
     order_index = Column(Integer, nullable=False)
     question_text = Column(Text, nullable=False)
@@ -220,6 +264,7 @@ class ExaminationAttempt(Base):
     __tablename__ = "examination_attempts"
 
     id = Column(Integer, primary_key=True, index=True)
+    owner_id = Column(Integer, ForeignKey("users.id", ondelete="CASCADE"), nullable=True, index=True)
     examination_id = Column(Integer, ForeignKey("examinations.id", ondelete="CASCADE"), nullable=False)
     status = Column(String(20), nullable=False, default="active")
     started_at = Column(DateTime, nullable=False)
@@ -239,6 +284,7 @@ class ExaminationAnswer(Base):
     )
 
     id = Column(Integer, primary_key=True, index=True)
+    owner_id = Column(Integer, ForeignKey("users.id", ondelete="CASCADE"), nullable=True, index=True)
     attempt_id = Column(Integer, ForeignKey("examination_attempts.id", ondelete="CASCADE"), nullable=False)
     question_id = Column(Integer, ForeignKey("examination_questions.id", ondelete="CASCADE"), nullable=False)
     answer = Column(Text, nullable=False, default="")
@@ -254,6 +300,7 @@ class StudyPlan(Base):
     __tablename__ = "study_plans"
 
     id = Column(Integer, primary_key=True, index=True)
+    owner_id = Column(Integer, ForeignKey("users.id", ondelete="CASCADE"), nullable=True, index=True)
     title = Column(String(255), nullable=False)
     education_level = Column(String(50), default="School")
     class_grade = Column(String(50), default="Class 10")
@@ -284,6 +331,7 @@ class StudyTask(Base):
     __tablename__ = "study_tasks"
 
     id = Column(Integer, primary_key=True, index=True)
+    owner_id = Column(Integer, ForeignKey("users.id", ondelete="CASCADE"), nullable=True, index=True)
     plan_id = Column(Integer, ForeignKey("study_plans.id", ondelete="CASCADE"), nullable=False)
     subject = Column(String(100), nullable=False)
     topic = Column(String(255), nullable=False)
@@ -305,6 +353,7 @@ class TimetableSession(Base):
     __tablename__ = "timetable_sessions"
 
     id = Column(Integer, primary_key=True, index=True)
+    owner_id = Column(Integer, ForeignKey("users.id", ondelete="CASCADE"), nullable=True, index=True)
     title = Column(String(255), nullable=False)
     subject = Column(String(100), nullable=False)
     session_date = Column(String(10), nullable=False)

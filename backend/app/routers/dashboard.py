@@ -3,18 +3,23 @@ from sqlalchemy.orm import Session
 from sqlalchemy import desc
 from app.database import get_db
 from app.models import Document, ChatMessage, ChatConversation, QuizAttempt, Quiz, StudentSetting
+from app.models import User
+from app.security import get_current_user, owned_query
 
 router = APIRouter(prefix="/api/dashboard", tags=["Dashboard"])
 
 @router.get("/stats")
-def get_dashboard_stats(db: Session = Depends(get_db)):
-    total_docs = db.query(Document).count()
-    total_questions = db.query(ChatMessage).filter(ChatMessage.sender == "user").count()
-    total_quizzes = db.query(QuizAttempt).count()
+def get_dashboard_stats(
+    db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
+):
+    total_docs = owned_query(db, Document, user).count()
+    total_questions = owned_query(db, ChatMessage, user).filter(ChatMessage.sender == "user").count()
+    total_quizzes = owned_query(db, QuizAttempt, user).count()
 
     # Recent conversations
     recent_convs = (
-        db.query(ChatConversation)
+        owned_query(db, ChatConversation, user)
         .order_by(desc(ChatConversation.updated_at))
         .limit(5)
         .all()
@@ -22,12 +27,12 @@ def get_dashboard_stats(db: Session = Depends(get_db)):
     conv_list = []
     for c in recent_convs:
         last_msg = (
-            db.query(ChatMessage)
+            owned_query(db, ChatMessage, user)
             .filter(ChatMessage.conversation_id == c.id)
             .order_by(desc(ChatMessage.created_at))
             .first()
         )
-        msg_count = db.query(ChatMessage).filter(ChatMessage.conversation_id == c.id).count()
+        msg_count = owned_query(db, ChatMessage, user).filter(ChatMessage.conversation_id == c.id).count()
         conv_list.append({
             "id": c.id,
             "title": c.title,
@@ -47,14 +52,14 @@ def get_dashboard_stats(db: Session = Depends(get_db)):
 
     # Recent quiz attempts
     recent_attempts = (
-        db.query(QuizAttempt)
+        owned_query(db, QuizAttempt, user)
         .order_by(desc(QuizAttempt.completed_at))
         .limit(5)
         .all()
     )
     attempt_list = []
     for a in recent_attempts:
-        quiz = db.query(Quiz).filter(Quiz.id == a.quiz_id).first()
+        quiz = owned_query(db, Quiz, user).filter(Quiz.id == a.quiz_id).first()
         attempt_list.append({
             "id": a.id,
             "quiz_id": a.quiz_id,
@@ -68,9 +73,9 @@ def get_dashboard_stats(db: Session = Depends(get_db)):
         })
 
     # Student setting
-    setting = db.query(StudentSetting).first()
+    setting = owned_query(db, StudentSetting, user).first()
     if not setting:
-        setting = StudentSetting()
+        setting = StudentSetting(owner_id=user.id)
         db.add(setting)
         db.commit()
         db.refresh(setting)

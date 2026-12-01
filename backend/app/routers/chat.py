@@ -14,6 +14,8 @@ from app.services.gemini_service import GeminiServiceError, gemini_service
 from app.services.rag_service import rag_service
 from app.models import Document
 from app.services.tutor_prompts import IMAGE_ANALYSIS_INSTRUCTIONS, SUGGESTED_QUESTIONS_BY_SUBJECT
+from app.models import User
+from app.security import get_current_user, owned_query, require_ai_user
 
 router = APIRouter(prefix="/api/chat", tags=["Chatbot"])
 
@@ -78,11 +80,16 @@ def _serialize_chat_document(document):
     }
 
 
-def _replace_conversation_documents(db: Session, conversation: ChatConversation, document_ids: List[int]):
+def _replace_conversation_documents(
+    db: Session,
+    conversation: ChatConversation,
+    document_ids: List[int],
+    user: User,
+):
     unique_ids = list(dict.fromkeys(document_ids))
     documents_by_id = {
         document.id: document
-        for document in db.query(Document).filter(Document.id.in_(unique_ids)).all()
+        for document in owned_query(db, Document, user).filter(Document.id.in_(unique_ids)).all()
     } if unique_ids else {}
     if len(documents_by_id) != len(unique_ids):
         raise HTTPException(status_code=404, detail="One or more selected study materials were not found.")
@@ -120,9 +127,9 @@ def _retrieve_document_context(message: str, documents):
     return context_chunks, sources
 
 
-def _recent_chat_history(db: Session, conversation_id: int, current_message_id: int):
+def _recent_chat_history(db: Session, conversation_id: int, current_message_id: int, user: User):
     messages = (
-        db.query(ChatMessage)
+        owned_query(db, ChatMessage, user)
         .filter(
             ChatMessage.conversation_id == conversation_id,
             ChatMessage.id != current_message_id,
@@ -137,16 +144,17 @@ def _recent_chat_history(db: Session, conversation_id: int, current_message_id: 
     ]
 
 
-def _prepare_conversation(payload: ChatMessageCreate, db: Session):
+def _prepare_conversation(payload: ChatMessageCreate, db: Session, user: User):
     conversation = None
     if payload.conversation_id:
-        conversation = db.query(ChatConversation).filter(ChatConversation.id == payload.conversation_id).first()
+        conversation = owned_query(db, ChatConversation, user).filter(ChatConversation.id == payload.conversation_id).first()
         if not conversation:
             raise HTTPException(status_code=404, detail="Conversation not found")
 
     if not conversation:
         title = payload.message[:35] + ("..." if len(payload.message) > 35 else "")
         conversation = ChatConversation(
+            owner_id=user.id,
             title=title,
             subject=payload.subject or "General",
             class_grade=payload.class_grade or "Any Level",
@@ -171,7 +179,7 @@ def _prepare_conversation(payload: ChatMessageCreate, db: Session):
     if payload.document_id and payload.document_id not in requested_ids:
         requested_ids.append(payload.document_id)
     documents = (
-        _replace_conversation_documents(db, conversation, requested_ids)
+        _replace_conversation_documents(db, conversation, requested_ids, user)
         if requested_ids
         else _conversation_documents(conversation)
     )
@@ -181,11 +189,14 @@ def _prepare_conversation(payload: ChatMessageCreate, db: Session):
 
 
 @router.get("/conversations")
-def list_conversations(db: Session = Depends(get_db)):
-    convs = db.query(ChatConversation).order_by(desc(ChatConversation.updated_at)).all()
+def list_conversations(
+    db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
+):
+    convs = owned_query(db, ChatConversation, user).order_by(desc(ChatConversation.updated_at)).all()
     result = []
     for c in convs:
-        msg_count = db.query(ChatMessage).filter(ChatMessage.conversation_id == c.id).count()
+        msg_count = owned_query(db, ChatMessage, user).filter(ChatMessage.conversation_id == c.id).count()
         result.append({
             "id": c.id,
             "title": c.title,
@@ -221,9 +232,11 @@ def create_conversation(
     branch: str = "General",
     academic_year: str = "",
     semester: str = "",
-    db: Session = Depends(get_db)
+    db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
 ):
     conv = ChatConversation(
+        owner_id=user.id,
         title=title,
         subject=subject,
         class_grade=class_grade,
@@ -237,7 +250,7 @@ def create_conversation(
         document_id=document_id
     )
     if document_id:
-        document = db.query(Document).filter(Document.id == document_id).first()
+        document = owned_query(db, Document, user).filter(Document.id == document_id).first()
         if not document:
             raise HTTPException(status_code=404, detail="Study material not found.")
         conv.document = document
@@ -267,13 +280,17 @@ def create_conversation(
     }
 
 @router.get("/conversations/{conversation_id}")
-def get_conversation(conversation_id: int, db: Session = Depends(get_db)):
-    conv = db.query(ChatConversation).filter(ChatConversation.id == conversation_id).first()
+def get_conversation(
+    conversation_id: int,
+    db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
+):
+    conv = owned_query(db, ChatConversation, user).filter(ChatConversation.id == conversation_id).first()
     if not conv:
         raise HTTPException(status_code=404, detail="Conversation not found")
     
     messages = (
-        db.query(ChatMessage)
+        owned_query(db, ChatMessage, user)
         .filter(ChatMessage.conversation_id == conversation_id)
         .order_by(ChatMessage.created_at.asc())
         .all()
@@ -316,12 +333,13 @@ def update_conversation_documents(
     conversation_id: int,
     payload: ConversationDocumentsUpdate,
     db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
 ):
-    conversation = db.query(ChatConversation).filter(ChatConversation.id == conversation_id).first()
+    conversation = owned_query(db, ChatConversation, user).filter(ChatConversation.id == conversation_id).first()
     if not conversation:
         raise HTTPException(status_code=404, detail="Conversation not found")
     _update_conversation_context(conversation, payload)
-    documents = _replace_conversation_documents(db, conversation, payload.document_ids)
+    documents = _replace_conversation_documents(db, conversation, payload.document_ids, user)
     conversation.updated_at = datetime.datetime.utcnow()
     db.commit()
     return {
@@ -335,8 +353,9 @@ def update_conversation_context(
     conversation_id: int,
     payload: ConversationContextUpdate,
     db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
 ):
-    conversation = db.query(ChatConversation).filter(ChatConversation.id == conversation_id).first()
+    conversation = owned_query(db, ChatConversation, user).filter(ChatConversation.id == conversation_id).first()
     if not conversation:
         raise HTTPException(status_code=404, detail="Conversation not found")
     _update_conversation_context(conversation, payload)
@@ -345,8 +364,12 @@ def update_conversation_context(
     return {"conversation_id": conversation.id, "subject": conversation.subject, "class_grade": conversation.class_grade}
 
 @router.delete("/conversations/{conversation_id}")
-def delete_conversation(conversation_id: int, db: Session = Depends(get_db)):
-    conv = db.query(ChatConversation).filter(ChatConversation.id == conversation_id).first()
+def delete_conversation(
+    conversation_id: int,
+    db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
+):
+    conv = owned_query(db, ChatConversation, user).filter(ChatConversation.id == conversation_id).first()
     if not conv:
         raise HTTPException(status_code=404, detail="Conversation not found")
     db.delete(conv)
@@ -354,28 +377,52 @@ def delete_conversation(conversation_id: int, db: Session = Depends(get_db)):
     return {"message": "Conversation deleted successfully"}
 
 @router.delete("/conversations")
-def clear_all_conversations(db: Session = Depends(get_db)):
-    db.execute(chat_conversation_documents.delete())
-    db.query(ChatMessage).delete()
-    db.query(ChatConversation).delete()
+def clear_all_conversations(
+    db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
+):
+    conversation_ids = [
+        conversation.id
+        for conversation in owned_query(db, ChatConversation, user).all()
+    ]
+    if conversation_ids:
+        db.execute(
+            chat_conversation_documents.delete().where(
+                chat_conversation_documents.c.conversation_id.in_(conversation_ids)
+            )
+        )
+        owned_query(db, ChatMessage, user).filter(
+            ChatMessage.conversation_id.in_(conversation_ids)
+        ).delete(synchronize_session=False)
+        owned_query(db, ChatConversation, user).filter(
+            ChatConversation.id.in_(conversation_ids)
+        ).delete(synchronize_session=False)
     db.commit()
     return {"message": "All conversations cleared"}
 
 @router.get("/suggested-questions")
-def get_suggested_questions(subject: str = Query("Science")):
+def get_suggested_questions(
+    subject: str = Query("Science"),
+    user: User = Depends(get_current_user),
+):
     questions = SUGGESTED_QUESTIONS_BY_SUBJECT.get(subject, SUGGESTED_QUESTIONS_BY_SUBJECT["General"])
     return {"subject": subject, "questions": questions}
 
 @router.post("/send")
-async def send_chat_message(payload: ChatMessageCreate, db: Session = Depends(get_db)):
+async def send_chat_message(
+    payload: ChatMessageCreate,
+    db: Session = Depends(get_db),
+    user: User = Depends(require_ai_user),
+):
     """
     Non-streaming endpoint for sending messages and getting a full structured response.
     """
-    conversation, documents = _prepare_conversation(payload, db)
+    conversation, documents = _prepare_conversation(payload, db, user)
 
     # Save user message
     user_msg = ChatMessage(
         conversation_id=conversation.id,
+        owner_id=user.id,
         sender="user",
         content=payload.message,
         response_style=payload.response_style
@@ -385,7 +432,7 @@ async def send_chat_message(payload: ChatMessageCreate, db: Session = Depends(ge
 
     context_chunks, sources = _retrieve_document_context(payload.message, documents)
 
-    history = _recent_chat_history(db, conversation.id, user_msg.id)
+    history = _recent_chat_history(db, conversation.id, user_msg.id, user)
 
     prompt = gemini_service.build_chat_prompt(
         question=payload.message,
@@ -411,6 +458,7 @@ async def send_chat_message(payload: ChatMessageCreate, db: Session = Depends(ge
     # Save assistant message
     asst_msg = ChatMessage(
         conversation_id=conversation.id,
+        owner_id=user.id,
         sender="assistant",
         content=full_answer,
         response_style=payload.response_style,
@@ -435,16 +483,18 @@ async def send_chat_message(payload: ChatMessageCreate, db: Session = Depends(ge
 def _stream_chat_response(
     payload: ChatMessageCreate,
     db: Session,
+    user: User,
     image_data: Optional[bytes] = None,
     image_mime_type: Optional[str] = None,
 ):
-    conversation, documents = _prepare_conversation(payload, db)
+    conversation, documents = _prepare_conversation(payload, db, user)
 
     conv_id = conversation.id
 
     # Save user message
     user_msg = ChatMessage(
         conversation_id=conv_id,
+        owner_id=user.id,
         sender="user",
         content=payload.message,
         response_style=payload.response_style
@@ -454,7 +504,7 @@ def _stream_chat_response(
 
     context_chunks, sources = _retrieve_document_context(payload.message, documents)
 
-    history = _recent_chat_history(db, conv_id, user_msg.id)
+    history = _recent_chat_history(db, conv_id, user_msg.id, user)
 
     prompt = gemini_service.build_chat_prompt(
         question=payload.message,
@@ -503,13 +553,21 @@ def _stream_chat_response(
         try:
             saved_asst_msg = ChatMessage(
                 conversation_id=conv_id,
+                owner_id=user.id,
                 sender="assistant",
                 content=complete_response,
                 response_style=payload.response_style,
                 sources=sources
             )
             save_db.add(saved_asst_msg)
-            conv_obj = save_db.query(ChatConversation).filter(ChatConversation.id == conv_id).first()
+            conv_obj = (
+                save_db.query(ChatConversation)
+                .filter(
+                    ChatConversation.id == conv_id,
+                    ChatConversation.owner_id == user.id,
+                )
+                .first()
+            )
             if conv_obj:
                 conv_obj.updated_at = datetime.datetime.utcnow()
             save_db.commit()
@@ -524,9 +582,13 @@ def _stream_chat_response(
 
 
 @router.post("/stream")
-async def stream_chat_message(payload: ChatMessageCreate, db: Session = Depends(get_db)):
+async def stream_chat_message(
+    payload: ChatMessageCreate,
+    db: Session = Depends(get_db),
+    user: User = Depends(require_ai_user),
+):
     """Server-Sent Events (SSE) endpoint for text and selected PDF materials."""
-    return _stream_chat_response(payload, db)
+    return _stream_chat_response(payload, db, user)
 
 
 @router.post("/stream-image")
@@ -546,6 +608,7 @@ async def stream_chat_image(
     academic_year: Optional[str] = Form(None),
     semester: Optional[str] = Form(None),
     db: Session = Depends(get_db),
+    user: User = Depends(require_ai_user),
 ):
     try:
         image_data = await image.read(MAX_IMAGE_SIZE_MB * 1024 * 1024 + 1)
@@ -576,4 +639,10 @@ async def stream_chat_image(
         academic_year=academic_year,
         semester=semester,
     )
-    return _stream_chat_response(payload, db, image_data, image_mime_type)
+    return _stream_chat_response(
+        payload,
+        db,
+        user,
+        image_data=image_data,
+        image_mime_type=image_mime_type,
+    )

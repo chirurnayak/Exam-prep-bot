@@ -5,7 +5,8 @@ from pydantic import BaseModel
 from sqlalchemy.orm import Session
 
 from app.database import get_db
-from app.models import TimetableSession, StudyPlan, StudyTask
+from app.models import TimetableSession, StudyPlan, StudyTask, User
+from app.security import get_current_user, owned_query
 
 
 router = APIRouter(prefix="/api/timetable", tags=["Timetable"])
@@ -76,14 +77,21 @@ def parse_date(value: str):
         raise HTTPException(status_code=400, detail=f"Invalid date '{value}'. Use YYYY-MM-DD.")
 
 
-def ensure_no_conflict(db: Session, session_date: str, start_time: str, end_time: str, exclude_id: Optional[int] = None):
+def ensure_no_conflict(
+    db: Session,
+    session_date: str,
+    start_time: str,
+    end_time: str,
+    owner: User,
+    exclude_id: Optional[int] = None,
+):
     start = parse_time(start_time)
     end = parse_time(end_time)
     if end <= start:
         raise HTTPException(status_code=400, detail="End time must be after start time.")
     parse_date(session_date)
 
-    query = db.query(TimetableSession).filter(TimetableSession.session_date == session_date)
+    query = owned_query(db, TimetableSession, owner).filter(TimetableSession.session_date == session_date)
     if exclude_id:
         query = query.filter(TimetableSession.id != exclude_id)
     for existing in query.all():
@@ -94,17 +102,28 @@ def ensure_no_conflict(db: Session, session_date: str, start_time: str, end_time
 
 
 @router.get("/sessions")
-def list_sessions(db: Session = Depends(get_db)):
-    sessions = db.query(TimetableSession).order_by(
+def list_sessions(
+    db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
+):
+    sessions = owned_query(db, TimetableSession, user).order_by(
         TimetableSession.session_date.asc(), TimetableSession.start_time.asc()
     ).all()
     return [serialize_session(session) for session in sessions]
 
 
 @router.post("/sessions")
-def create_session(payload: SessionCreateRequest, db: Session = Depends(get_db)):
-    ensure_no_conflict(db, payload.session_date, payload.start_time, payload.end_time)
-    session = TimetableSession(**payload.model_dump())
+def create_session(
+    payload: SessionCreateRequest,
+    db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
+):
+    ensure_no_conflict(db, payload.session_date, payload.start_time, payload.end_time, user)
+    if payload.plan_task_id and not owned_query(db, StudyTask, user).filter(
+        StudyTask.id == payload.plan_task_id
+    ).first():
+        raise HTTPException(status_code=404, detail="Study task not found")
+    session = TimetableSession(owner_id=user.id, **payload.model_dump())
     db.add(session)
     db.commit()
     db.refresh(session)
@@ -112,8 +131,13 @@ def create_session(payload: SessionCreateRequest, db: Session = Depends(get_db))
 
 
 @router.patch("/sessions/{session_id}")
-def update_session(session_id: int, payload: SessionUpdateRequest, db: Session = Depends(get_db)):
-    session = db.query(TimetableSession).filter(TimetableSession.id == session_id).first()
+def update_session(
+    session_id: int,
+    payload: SessionUpdateRequest,
+    db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
+):
+    session = owned_query(db, TimetableSession, user).filter(TimetableSession.id == session_id).first()
     if not session:
         raise HTTPException(status_code=404, detail="Timetable session not found")
 
@@ -124,6 +148,7 @@ def update_session(session_id: int, payload: SessionUpdateRequest, db: Session =
         updated["session_date"],
         updated["start_time"],
         updated["end_time"],
+        user,
         exclude_id=session.id,
     )
     for key, value in changes.items():
@@ -134,8 +159,12 @@ def update_session(session_id: int, payload: SessionUpdateRequest, db: Session =
 
 
 @router.delete("/sessions/{session_id}")
-def delete_session(session_id: int, db: Session = Depends(get_db)):
-    session = db.query(TimetableSession).filter(TimetableSession.id == session_id).first()
+def delete_session(
+    session_id: int,
+    db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
+):
+    session = owned_query(db, TimetableSession, user).filter(TimetableSession.id == session_id).first()
     if not session:
         raise HTTPException(status_code=404, detail="Timetable session not found")
     db.delete(session)
@@ -144,14 +173,18 @@ def delete_session(session_id: int, db: Session = Depends(get_db)):
 
 
 @router.post("/from-plan/{plan_id}")
-def convert_plan_to_timetable(plan_id: int, db: Session = Depends(get_db)):
-    plan = db.query(StudyPlan).filter(StudyPlan.id == plan_id).first()
+def convert_plan_to_timetable(
+    plan_id: int,
+    db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
+):
+    plan = owned_query(db, StudyPlan, user).filter(StudyPlan.id == plan_id).first()
     if not plan:
         raise HTTPException(status_code=404, detail="Study plan not found")
 
     created = []
-    for task in db.query(StudyTask).filter(StudyTask.plan_id == plan.id).all():
-        existing = db.query(TimetableSession).filter(
+    for task in owned_query(db, StudyTask, user).filter(StudyTask.plan_id == plan.id).all():
+        existing = owned_query(db, TimetableSession, user).filter(
             TimetableSession.plan_task_id == task.id
         ).first()
         if existing:
@@ -168,6 +201,7 @@ def convert_plan_to_timetable(plan_id: int, db: Session = Depends(get_db)):
                     task.task_date,
                     start.strftime("%H:%M"),
                     end.strftime("%H:%M"),
+                    user,
                 )
                 break
             except HTTPException as exc:
@@ -177,6 +211,7 @@ def convert_plan_to_timetable(plan_id: int, db: Session = Depends(get_db)):
                 if start.strftime("%H:%M") >= "23:30":
                     break
         session = TimetableSession(
+            owner_id=user.id,
             title=f"{task.subject}: {task.topic}",
             subject=task.subject,
             session_date=task.task_date,

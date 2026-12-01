@@ -4,10 +4,18 @@ const apiBaseUrl = import.meta.env.VITE_API_BASE_URL?.replace(/\/+$/, '') || '/a
 
 const api = axios.create({
   baseURL: apiBaseUrl,
+  withCredentials: true,
   headers: {
     'Content-Type': 'application/json',
   },
 });
+
+export const authApi = {
+  signIn: (credentials) => api.post('/auth/signin', credentials),
+  signUp: (credentials) => api.post('/auth/signup', credentials),
+  signOut: () => api.post('/auth/signout'),
+  me: () => api.get('/auth/me'),
+};
 
 export const dashboardApi = {
   getStats: () => api.get('/dashboard/stats'),

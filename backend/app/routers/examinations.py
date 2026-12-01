@@ -15,12 +15,14 @@ from app.models import (
     ExaminationAnswer,
     ExaminationAttempt,
     ExaminationQuestion,
+    User,
 )
 from app.routers.chat import _validate_chat_image
 from app.schemas import ExaminationCreateRequest, ExaminationProgressRequest
 from app.services.examination_service import examination_service
 from app.services.gemini_service import GeminiServiceError
 from app.services.pdf_service import PDFService
+from app.security import get_current_user, owned_query
 
 router = APIRouter(prefix="/api/examinations", tags=["Examinations"])
 
@@ -100,7 +102,11 @@ def _attempt_payload(attempt: ExaminationAttempt) -> dict:
     }
 
 
-async def _finalize_attempt(db: Session, attempt: ExaminationAttempt) -> ExaminationAttempt:
+async def _finalize_attempt(
+    db: Session,
+    attempt: ExaminationAttempt,
+    owner_id: int,
+) -> ExaminationAttempt:
     if attempt.status == "submitted":
         return attempt
 
@@ -116,6 +122,8 @@ async def _finalize_attempt(db: Session, attempt: ExaminationAttempt) -> Examina
         questions,
         answers_by_question,
         float(attempt.examination.negative_marking or 0),
+        owner_id=owner_id,
+        db=db,
     )
 
     result["completion_seconds"] = max(
@@ -133,12 +141,12 @@ def _source_questions(payload: ExaminationCreateRequest) -> List[dict]:
     return [question.model_dump() for question in payload.source_questions]
 
 
-def _build_document_context(db: Session, documents: List[Document]) -> str:
+def _build_document_context(db: Session, documents: List[Document], user: User) -> str:
     sections = []
     remaining = 60000
     for document in documents:
         chunks = (
-            db.query(DocumentChunk)
+            owned_query(db, DocumentChunk, user)
             .filter(DocumentChunk.document_id == document.id)
             .order_by(DocumentChunk.chunk_index.asc())
             .all()
@@ -167,7 +175,11 @@ def _validate_pdf_upload(filename: str, content_type: Optional[str], data: bytes
         raise HTTPException(status_code=415, detail="The uploaded file is not a valid PDF.")
 
 
-async def _read_and_extract_upload(file: UploadFile) -> Tuple[str, List[dict]]:
+async def _read_and_extract_upload(
+    file: UploadFile,
+    owner_id: int,
+    db: Session,
+) -> Tuple[str, List[dict]]:
     filename = Path(file.filename or "question-paper").name
     suffix = Path(filename).suffix.casefold()
     if suffix == ".pdf":
@@ -185,7 +197,12 @@ async def _read_and_extract_upload(file: UploadFile) -> Tuple[str, List[dict]]:
             raise HTTPException(status_code=415, detail=f'"{filename}": {exc}') from exc
         if page_count == 0:
             raise HTTPException(status_code=422, detail=f'"{filename}" contains no pages.')
-        questions = await examination_service.extract_questions_from_text(text, filename)
+        questions = await examination_service.extract_questions_from_text(
+            text,
+            filename,
+            owner_id=owner_id,
+            db=db,
+        )
         return filename, questions
 
     if suffix not in IMAGE_SUFFIXES:
@@ -198,7 +215,13 @@ async def _read_and_extract_upload(file: UploadFile) -> Tuple[str, List[dict]]:
             detail=f'"{filename}" exceeds the maximum image size of {MAX_IMAGE_SIZE_MB}MB.',
         )
     mime_type = _validate_chat_image(filename, file.content_type, data)
-    questions = await examination_service.extract_questions_from_image(data, mime_type, filename)
+    questions = await examination_service.extract_questions_from_image(
+        data,
+        mime_type,
+        filename,
+        owner_id=owner_id,
+        db=db,
+    )
     return filename, questions
 
 
@@ -224,6 +247,7 @@ async def preview_sources(
     files: List[UploadFile] = File(default=[]),
     document_ids: List[int] = Form(default=[]),
     db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
 ):
     unique_ids = list(dict.fromkeys(document_ids))
     if len(files) + len(unique_ids) > 10:
@@ -234,19 +258,24 @@ async def preview_sources(
     source_results = []
     try:
         for file in files:
-            source_label, questions = await _read_and_extract_upload(file)
+            source_label, questions = await _read_and_extract_upload(file, user.id, db)
             source_results.append({"source_label": source_label, "questions": questions})
 
         documents_by_id = {
             document.id: document
-            for document in db.query(Document).filter(Document.id.in_(unique_ids)).all()
+            for document in owned_query(db, Document, user).filter(Document.id.in_(unique_ids)).all()
         }
         if len(documents_by_id) != len(unique_ids):
             raise HTTPException(status_code=404, detail="One or more selected study documents were not found.")
         for document_id in unique_ids:
             document = documents_by_id[document_id]
-            text = _build_document_context(db, [document])
-            questions = await examination_service.extract_questions_from_text(text, document.filename)
+            text = _build_document_context(db, [document], user)
+            questions = await examination_service.extract_questions_from_text(
+                text,
+                document.filename,
+                owner_id=user.id,
+                db=db,
+            )
             source_results.append({"source_label": document.filename, "questions": questions})
     except HTTPException:
         raise
@@ -264,9 +293,12 @@ async def preview_sources(
 
 
 @router.get("/")
-def list_examinations(db: Session = Depends(get_db)):
+def list_examinations(
+    db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
+):
     examinations = (
-        db.query(Examination)
+        owned_query(db, Examination, user)
         .options(joinedload(Examination.questions), joinedload(Examination.attempts))
         .order_by(desc(Examination.created_at))
         .all()
@@ -297,7 +329,11 @@ def list_examinations(db: Session = Depends(get_db)):
 
 
 @router.post("/")
-async def create_examination(payload: ExaminationCreateRequest, db: Session = Depends(get_db)):
+async def create_examination(
+    payload: ExaminationCreateRequest,
+    db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
+):
     source_questions = _source_questions(payload)
     if payload.source_mode in {"paper_only", "similar", "mix"} and not source_questions:
         raise HTTPException(status_code=422, detail="Preview a question paper or select study material before using this source mode.")
@@ -310,15 +346,17 @@ async def create_examination(payload: ExaminationCreateRequest, db: Session = De
     document_ids = list(dict.fromkeys(payload.source_document_ids))
     documents_by_id = {
         document.id: document
-        for document in db.query(Document).filter(Document.id.in_(document_ids)).all()
+        for document in owned_query(db, Document, user).filter(Document.id.in_(document_ids)).all()
     } if document_ids else {}
     if len(documents_by_id) != len(document_ids):
         raise HTTPException(status_code=404, detail="One or more selected study documents were not found.")
     documents = [documents_by_id[document_id] for document_id in document_ids]
-    context_text = _build_document_context(db, documents) if documents else ""
+    context_text = _build_document_context(db, documents, user) if documents else ""
     try:
         questions_data = await examination_service.build_exam_questions(
             source_mode=payload.source_mode,
+            owner_id=user.id,
+            db=db,
             question_count=payload.question_count,
             question_types=payload.question_types,
             difficulty=payload.difficulty,
@@ -343,6 +381,7 @@ async def create_examination(payload: ExaminationCreateRequest, db: Session = De
 
     source_labels = list(dict.fromkeys(payload.source_labels + [document.filename for document in documents]))
     examination = Examination(
+        owner_id=user.id,
         title=payload.title.strip(),
         subject=payload.subject.strip(),
         topic=payload.topic.strip(),
@@ -362,6 +401,7 @@ async def create_examination(payload: ExaminationCreateRequest, db: Session = De
     for index, question_data in enumerate(questions_data):
         db.add(ExaminationQuestion(
             examination_id=examination.id,
+            owner_id=user.id,
             order_index=index,
             question_text=question_data["question_text"],
             question_type=question_data["question_type"],
@@ -385,9 +425,13 @@ async def create_examination(payload: ExaminationCreateRequest, db: Session = De
 
 
 @router.get("/detail/{examination_id}")
-def get_examination(examination_id: int, db: Session = Depends(get_db)):
+def get_examination(
+    examination_id: int,
+    db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
+):
     examination = (
-        db.query(Examination)
+        owned_query(db, Examination, user)
         .options(joinedload(Examination.questions))
         .filter(Examination.id == examination_id)
         .first()
@@ -403,10 +447,10 @@ def get_examination(examination_id: int, db: Session = Depends(get_db)):
     }
 
 
-async def _new_attempt(db: Session, examination: Examination) -> ExaminationAttempt:
+async def _new_attempt(db: Session, examination: Examination, user: User) -> ExaminationAttempt:
     now = _now()
     active_attempt = (
-        db.query(ExaminationAttempt)
+        owned_query(db, ExaminationAttempt, user)
         .options(joinedload(ExaminationAttempt.examination).joinedload(Examination.questions),
                  joinedload(ExaminationAttempt.answers))
         .filter(
@@ -419,10 +463,11 @@ async def _new_attempt(db: Session, examination: Examination) -> ExaminationAtte
     if active_attempt:
         if active_attempt.deadline_at > now:
             return active_attempt
-        await _finalize_attempt(db, active_attempt)
+        await _finalize_attempt(db, active_attempt, user.id)
 
     attempt = ExaminationAttempt(
         examination_id=examination.id,
+        owner_id=user.id,
         status="active",
         started_at=now,
         deadline_at=now + datetime.timedelta(minutes=examination.duration_minutes),
@@ -434,15 +479,19 @@ async def _new_attempt(db: Session, examination: Examination) -> ExaminationAtte
         db.query(ExaminationAttempt)
         .options(joinedload(ExaminationAttempt.examination).joinedload(Examination.questions),
                  joinedload(ExaminationAttempt.answers))
-        .filter(ExaminationAttempt.id == attempt.id)
+        .filter(ExaminationAttempt.id == attempt.id, ExaminationAttempt.owner_id == user.id)
         .first()
     )
 
 
 @router.post("/{examination_id}/start")
-async def start_examination(examination_id: int, db: Session = Depends(get_db)):
+async def start_examination(
+    examination_id: int,
+    db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
+):
     examination = (
-        db.query(Examination)
+        owned_query(db, Examination, user)
         .options(joinedload(Examination.questions))
         .filter(Examination.id == examination_id)
         .first()
@@ -451,13 +500,13 @@ async def start_examination(examination_id: int, db: Session = Depends(get_db)):
         raise HTTPException(status_code=404, detail="Examination not found.")
     if not examination.questions:
         raise HTTPException(status_code=422, detail="This examination has no questions.")
-    attempt = await _new_attempt(db, examination)
+    attempt = await _new_attempt(db, examination, user)
     return _attempt_payload(attempt)
 
 
-async def _get_attempt_or_404(db: Session, attempt_id: int) -> ExaminationAttempt:
+async def _get_attempt_or_404(db: Session, attempt_id: int, user: User) -> ExaminationAttempt:
     attempt = (
-        db.query(ExaminationAttempt)
+        owned_query(db, ExaminationAttempt, user)
         .options(
             joinedload(ExaminationAttempt.examination).joinedload(Examination.questions),
             joinedload(ExaminationAttempt.answers),
@@ -471,10 +520,14 @@ async def _get_attempt_or_404(db: Session, attempt_id: int) -> ExaminationAttemp
 
 
 @router.get("/attempts/{attempt_id}")
-async def get_attempt(attempt_id: int, db: Session = Depends(get_db)):
-    attempt = await _get_attempt_or_404(db, attempt_id)
+async def get_attempt(
+    attempt_id: int,
+    db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
+):
+    attempt = await _get_attempt_or_404(db, attempt_id, user)
     if attempt.status == "active" and _now() >= attempt.deadline_at:
-        attempt = await _finalize_attempt(db, attempt)
+        attempt = await _finalize_attempt(db, attempt, user.id)
     return _status_payload(attempt)
 
 
@@ -483,12 +536,13 @@ async def save_progress(
     attempt_id: int,
     payload: ExaminationProgressRequest,
     db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
 ):
-    attempt = await _get_attempt_or_404(db, attempt_id)
+    attempt = await _get_attempt_or_404(db, attempt_id, user)
     if attempt.status != "active":
         raise HTTPException(status_code=409, detail="This examination has already been submitted and is read-only.")
     if _now() >= attempt.deadline_at:
-        await _finalize_attempt(db, attempt)
+        await _finalize_attempt(db, attempt, user.id)
         raise HTTPException(status_code=409, detail="The examination time has expired and the attempt was submitted.")
 
     question_ids = {question.id for question in attempt.examination.questions}
@@ -506,6 +560,7 @@ async def save_progress(
         if answer is None:
             answer = ExaminationAnswer(
                 attempt_id=attempt.id,
+                owner_id=user.id,
                 question_id=entry.question_id,
                 answer=entry.answer,
             )
@@ -519,6 +574,7 @@ async def save_progress(
         if answer is None:
             answer = ExaminationAnswer(
                 attempt_id=attempt.id,
+                owner_id=user.id,
                 question_id=question_id,
                 answer="",
             )
@@ -540,20 +596,25 @@ async def submit_examination(
     attempt_id: int,
     payload: Optional[ExaminationProgressRequest] = None,
     db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
 ):
-    attempt = await _get_attempt_or_404(db, attempt_id)
+    attempt = await _get_attempt_or_404(db, attempt_id, user)
     if attempt.status == "submitted":
         return _status_payload(attempt)
     if payload is not None:
-        await save_progress(attempt_id, payload, db)
-        attempt = await _get_attempt_or_404(db, attempt_id)
-    attempt = await _finalize_attempt(db, attempt)
+        await save_progress(attempt_id, payload, db, user)
+        attempt = await _get_attempt_or_404(db, attempt_id, user)
+    attempt = await _finalize_attempt(db, attempt, user.id)
     return _status_payload(attempt)
 
 
 @router.post("/attempts/{attempt_id}/reevaluate")
-async def reevaluate_attempt(attempt_id: int, db: Session = Depends(get_db)):
-    attempt = await _get_attempt_or_404(db, attempt_id)
+async def reevaluate_attempt(
+    attempt_id: int,
+    db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
+):
+    attempt = await _get_attempt_or_404(db, attempt_id, user)
     if attempt.status != "submitted":
         raise HTTPException(status_code=409, detail="Only submitted examinations can be reevaluated.")
 
@@ -563,6 +624,8 @@ async def reevaluate_attempt(attempt_id: int, db: Session = Depends(get_db)):
         questions,
         answers_by_question,
         float(attempt.examination.negative_marking or 0),
+        owner_id=user.id,
+        db=db,
     )
     previous_result = attempt.result_json or {}
     result["completion_seconds"] = previous_result.get("completion_seconds", 0)
@@ -574,9 +637,12 @@ async def reevaluate_attempt(attempt_id: int, db: Session = Depends(get_db)):
 
 
 @router.get("/history")
-def examination_history(db: Session = Depends(get_db)):
+def examination_history(
+    db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
+):
     attempts = (
-        db.query(ExaminationAttempt)
+        owned_query(db, ExaminationAttempt, user)
         .options(joinedload(ExaminationAttempt.examination))
         .filter(ExaminationAttempt.status == "submitted")
         .order_by(desc(ExaminationAttempt.submitted_at))
@@ -601,10 +667,14 @@ def examination_history(db: Session = Depends(get_db)):
 
 
 @router.post("/attempts/{attempt_id}/retry")
-async def retry_examination(attempt_id: int, db: Session = Depends(get_db)):
-    previous_attempt = await _get_attempt_or_404(db, attempt_id)
+async def retry_examination(
+    attempt_id: int,
+    db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
+):
+    previous_attempt = await _get_attempt_or_404(db, attempt_id, user)
     if previous_attempt.status != "submitted":
         raise HTTPException(status_code=409, detail="Submit the active examination before retrying it.")
     examination = previous_attempt.examination
-    new_attempt = await _new_attempt(db, examination)
+    new_attempt = await _new_attempt(db, examination, user)
     return _attempt_payload(new_attempt)

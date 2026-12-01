@@ -24,6 +24,12 @@ GEMINI_API_KEY = os.getenv("GEMINI_API_KEY", "").strip()
 GEMINI_MODEL = os.getenv("GEMINI_MODEL", "gemini-3.5-flash-lite").strip()
 GEMINI_TIMEOUT_SECONDS = 90
 EMBEDDING_MODEL_NAME = os.getenv("EMBEDDING_MODEL", "all-MiniLM-L6-v2")
+GCS_BUCKET = os.getenv("GCS_BUCKET", "").strip()
+SESSION_COOKIE_NAME = "exammate_session"
+SESSION_TTL_SECONDS = 7 * 24 * 60 * 60
+SECURE_COOKIES = os.getenv("APP_ENV", "development").strip().casefold() == "production"
+GEMINI_DAILY_LIMIT_PER_USER = int(os.getenv("GEMINI_DAILY_LIMIT_PER_USER", "20"))
+GEMINI_DAILY_LIMIT_GLOBAL = int(os.getenv("GEMINI_DAILY_LIMIT_GLOBAL", "100"))
 
 MAX_FILE_SIZE_MB = 30
 MAX_IMAGE_SIZE_MB = 10

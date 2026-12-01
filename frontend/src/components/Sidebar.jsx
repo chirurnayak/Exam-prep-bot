@@ -9,10 +9,17 @@ import {
   Settings,
   GraduationCap,
   Sparkles,
-  BookOpen
+  BookOpen,
+  LogOut,
 } from 'lucide-react';
 
-export default function Sidebar({ mobileOpen, setMobileOpen, studentInfo }) {
+export default function Sidebar({
+  mobileOpen,
+  setMobileOpen,
+  studentInfo,
+  onSignOut,
+  signOutError,
+}) {
   const navItems = [
     { name: 'Dashboard', path: '/', icon: LayoutDashboard },
     { name: 'AI Chatbot', path: '/chat', icon: MessageSquare, highlight: true },
@@ -116,6 +123,19 @@ export default function Sidebar({ mobileOpen, setMobileOpen, studentInfo }) {
                 }
               </p>
             </div>
+            <button
+              type="button"
+              onClick={onSignOut}
+              className="mt-3 flex w-full items-center justify-center gap-2 rounded-lg px-3 py-2 text-sm font-medium text-white/70 transition hover:bg-white/10 hover:text-white"
+            >
+              <LogOut className="h-4 w-4" />
+              Sign out
+            </button>
+            {signOutError && (
+              <p role="alert" className="mt-2 text-center text-xs text-red-300">
+                {signOutError}
+              </p>
+            )}
           </div>
         </div>
       </aside>

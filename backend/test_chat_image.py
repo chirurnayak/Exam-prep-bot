@@ -14,7 +14,7 @@ from starlette.datastructures import Headers, UploadFile
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from app.database import Base
-from app.models import ChatMessage
+from app.models import ChatMessage, User
 from app.routers import chat as chat_router
 from app.schemas import ChatMessageCreate
 from app.services.gemini_service import GeminiService, GeminiServiceError
@@ -98,6 +98,10 @@ class ChatImageTests(unittest.IsolatedAsyncioTestCase):
             Base.metadata.create_all(engine)
             session_factory = sessionmaker(autocommit=False, autoflush=False, bind=engine)
             db = session_factory()
+            user = User(email="image-test@example.com", password_hash="test-hash")
+            db.add(user)
+            db.commit()
+            db.refresh(user)
 
             upload = UploadFile(
                 filename="question.png",
@@ -135,6 +139,7 @@ class ChatImageTests(unittest.IsolatedAsyncioTestCase):
                     academic_year=None,
                     semester=None,
                     db=db,
+                    user=user,
                 )
                 chunks = []
                 async for chunk in response.body_iterator:
@@ -152,6 +157,7 @@ class ChatImageTests(unittest.IsolatedAsyncioTestCase):
                 text_response = await chat_router.stream_chat_message(
                     ChatMessageCreate(message="Explain this topic."),
                     db,
+                    user,
                 )
                 text_chunks = []
                 async for chunk in text_response.body_iterator:
