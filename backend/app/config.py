@@ -10,11 +10,13 @@ os.environ["TOKENIZERS_PARALLELISM"] = "false"
 BASE_DIR = Path(__file__).resolve().parent.parent
 load_dotenv(BASE_DIR / ".env")
 
-UPLOADS_DIR = BASE_DIR / "uploads"
-CHROMADB_DIR = BASE_DIR / "chromadb_data"
-DB_PATH = BASE_DIR / "exammate.db"
+DATA_DIR = Path(os.getenv("DATA_DIR", str(BASE_DIR))).expanduser().resolve()
+UPLOADS_DIR = DATA_DIR / "uploads"
+CHROMADB_DIR = DATA_DIR / "chromadb_data"
+DB_PATH = DATA_DIR / "exammate.db"
 
 # Ensure runtime directories exist
+DATA_DIR.mkdir(parents=True, exist_ok=True)
 UPLOADS_DIR.mkdir(parents=True, exist_ok=True)
 CHROMADB_DIR.mkdir(parents=True, exist_ok=True)
 
