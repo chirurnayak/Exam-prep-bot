@@ -22,6 +22,11 @@ const QUESTION_TYPES = [
   { value: 'short_answer', label: 'Short answer' },
   { value: 'long_answer', label: 'Long answer / written' },
 ];
+const QUESTION_MODES = [
+  { value: 'mcq', label: 'Multiple choice', types: ['mcq'] },
+  { value: 'short_answer', label: 'Short answer', types: ['short_answer'] },
+  { value: 'mixed', label: 'Mixed (both)', types: ['mcq', 'short_answer'] },
+];
 const SOURCE_MODES = [
   { value: 'ai_only', label: 'Generate with AI' },
   { value: 'paper_only', label: 'Use paper questions only' },
@@ -52,6 +57,13 @@ function errorMessage(error, fallback) {
 
 function attemptDraftKey(attemptId) {
   return `${ACTIVE_ATTEMPT_KEY}-${attemptId}`;
+}
+
+function getQuestionKind(question) {
+  if (Array.isArray(question.options) && question.options.length > 0) {
+    return question.options.length === 4 ? 'mcq' : 'invalid_mcq';
+  }
+  return question.question_type === 'mcq' ? 'invalid_mcq' : 'written';
 }
 
 function readAttemptDraft(attemptId) {
@@ -311,6 +323,11 @@ export default function Examinations({ studentInfo }) {
       : [...current, type]);
   };
 
+  const selectQuestionMode = (mode) => {
+    const additionalTypes = questionTypes.filter((type) => type === 'long_answer');
+    setQuestionTypes([...mode.types, ...additionalTypes]);
+  };
+
   const toggleSourceDocument = (documentId) => {
     setSelectedDocumentIds((current) => current.includes(documentId)
       ? current.filter((id) => id !== documentId)
@@ -513,6 +530,7 @@ export default function Examinations({ studentInfo }) {
     : false;
   const activeRemaining = activeAttempt?.questions?.length || 0;
   const answeredCount = activeAttempt?.questions?.filter((question) => (answers[question.id] || '').trim()).length || 0;
+  const currentQuestionKind = currentQuestion ? getQuestionKind(currentQuestion) : null;
 
   return (
     <div className="mx-auto max-w-6xl space-y-6">
@@ -603,14 +621,24 @@ export default function Examinations({ studentInfo }) {
 
             <fieldset>
               <legend className="text-xs font-semibold text-slate-700">Question types</legend>
-              <div className="mt-2 flex flex-wrap gap-2">
-                {QUESTION_TYPES.map((type) => (
-                  <label key={type.value} className={`inline-flex cursor-pointer items-center gap-2 rounded-xl border px-3 py-2 text-xs ${questionTypes.includes(type.value) ? 'border-[#B93832] bg-rose-50 text-[#8E2824]' : 'border-slate-200 bg-white text-slate-600'}`}>
-                    <input type="checkbox" checked={questionTypes.includes(type.value)} onChange={() => toggleQuestionType(type.value)} className="accent-[#B93832]" />
-                    {type.label}
-                  </label>
-                ))}
+              <div className="mt-2 flex flex-wrap gap-2" role="radiogroup" aria-label="Question type mode">
+                {QUESTION_MODES.map((mode) => {
+                  const selectedTypes = questionTypes.filter((type) => type !== 'long_answer').sort();
+                  const modeTypes = [...mode.types].sort();
+                  const selected = selectedTypes.join(',') === modeTypes.join(',');
+                  return (
+                    <label key={mode.value} className={`inline-flex cursor-pointer items-center gap-2 rounded-xl border px-3 py-2 text-xs ${selected ? 'border-[#B93832] bg-rose-50 text-[#8E2824]' : 'border-slate-200 bg-white text-slate-600'}`}>
+                      <input type="radio" name="question-type-mode" checked={selected} onChange={() => selectQuestionMode(mode)} className="accent-[#B93832]" />
+                      {mode.label}
+                    </label>
+                  );
+                })}
               </div>
+              <label className="mt-2 inline-flex cursor-pointer items-center gap-2 rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs text-slate-600">
+                <input type="checkbox" checked={questionTypes.includes('long_answer')} onChange={() => toggleQuestionType('long_answer')} className="accent-[#B93832]" />
+                Also include long-answer questions
+              </label>
+              <p className="mt-1 text-[11px] text-slate-500">Mixed exams split the requested questions as evenly as possible between MCQs and short answers.</p>
             </fieldset>
 
             <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
@@ -838,21 +866,25 @@ export default function Examinations({ studentInfo }) {
             <div className="premium-panel min-h-[420px] rounded-2xl p-4 sm:p-6">
               <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 pb-3">
                 <p className="text-xs font-bold text-slate-700">Question {currentQuestionIndex + 1} of {activeRemaining}</p>
-                <span className="rounded-lg bg-slate-100 px-2.5 py-1 text-[10px] font-semibold uppercase text-slate-600">{currentQuestion.question_type.replace('_', ' ')} · {currentQuestion.marks} mark(s)</span>
+                <span className="rounded-lg bg-slate-100 px-2.5 py-1 text-[10px] font-semibold uppercase text-slate-600">{currentQuestionKind === 'invalid_mcq' ? 'incomplete mcq' : currentQuestionKind === 'mcq' ? 'mcq' : currentQuestion.question_type.replace('_', ' ')} · {currentQuestion.marks} mark(s)</span>
               </div>
               <h4 className="py-5 text-sm font-semibold leading-relaxed text-slate-900">{currentQuestion.question_text}</h4>
-              {currentQuestion.question_type === 'mcq' ? (
-                <div className="space-y-2.5">
+              {currentQuestionKind === 'mcq' ? (
+                <div className="space-y-2.5" role="radiogroup" aria-label="Answer choices">
                   {(currentQuestion.options || []).map((option, index) => {
                     const selected = answers[currentQuestion.id] === option;
                     return (
-                      <button key={`${currentQuestion.id}-${index}`} type="button" onClick={() => updateAnswer(currentQuestion.id, option)} className={`flex w-full items-start gap-3 rounded-xl border p-3.5 text-left text-xs transition-colors ${selected ? 'border-[#B93832] bg-rose-50 text-[#70221F]' : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50'}`}>
+                      <button key={`${currentQuestion.id}-${index}`} type="button" role="radio" aria-checked={selected} onClick={() => updateAnswer(currentQuestion.id, option)} className={`flex w-full items-start gap-3 rounded-xl border p-3.5 text-left text-xs transition-colors ${selected ? 'border-[#B93832] bg-rose-50 text-[#70221F]' : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50'}`}>
                         <span className={`flex h-5 w-5 shrink-0 items-center justify-center rounded-full text-[10px] font-bold ${selected ? 'bg-[#B93832] text-white' : 'bg-slate-100 text-slate-600'}`}>{String.fromCharCode(65 + index)}</span>
                         <span className="pt-0.5">{option}</span>
                       </button>
                     );
                   })}
                 </div>
+              ) : currentQuestionKind === 'invalid_mcq' ? (
+                <p role="alert" className="rounded-xl border border-rose-200 bg-rose-50 p-3 text-xs text-rose-800">
+                  This MCQ is incomplete because it does not have exactly four options. It cannot be answered as a written question.
+                </p>
               ) : (
                 <textarea value={answers[currentQuestion.id] || ''} onChange={(event) => updateAnswer(currentQuestion.id, event.target.value)} rows={currentQuestion.question_type === 'long_answer' ? 9 : 5} maxLength={10000} placeholder="Type your answer here…" className="w-full resize-y rounded-xl border border-slate-200 bg-slate-50 p-3.5 text-xs leading-relaxed text-slate-800 focus:bg-white" />
               )}

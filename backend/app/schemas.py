@@ -230,6 +230,8 @@ class ExaminationCreateRequest(BaseModel):
     def validate_exam_configuration(self):
         if len(set(self.question_types)) != len(self.question_types):
             raise ValueError("Question types must be unique.")
+        if self.question_count < len(self.question_types):
+            raise ValueError("The question count must be at least the number of selected question types.")
         if self.negative_marking and "mcq" not in self.question_types:
             raise ValueError("Negative marking can only be used when MCQs are included.")
         return self

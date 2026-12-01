@@ -275,7 +275,7 @@ class ExaminationApiTests(unittest.IsolatedAsyncioTestCase):
         source_question = {
             "question_text": "What is 2 + 2?",
             "question_type": "mcq",
-            "options": ["3", "4", "5"],
+            "options": ["3", "4", "5", "6"],
             "correct_answer": "4",
             "answer_source": "paper",
             "marks": 2,
@@ -296,7 +296,7 @@ class ExaminationApiTests(unittest.IsolatedAsyncioTestCase):
         source_question = {
             "question_text": "Which organ pumps blood?",
             "question_type": "mcq",
-            "options": ["Heart", "Lung", "Kidney"],
+            "options": ["Heart", "Lung", "Kidney", "Liver"],
             "correct_answer": "Heart",
             "answer_source": "paper",
             "marks": 1,
@@ -330,6 +330,233 @@ class ExaminationApiTests(unittest.IsolatedAsyncioTestCase):
         questions = response.json()["questions"]
         self.assertEqual([question["question_type"] for question in questions], ["mcq", "short_answer"])
         self.assertEqual([question["source_type"] for question in questions], ["paper", "ai"])
+
+    async def test_mixed_generation_uses_four_options_to_recognize_mislabeled_mcq_and_scores_both_types(self):
+        generated_questions = [
+            {
+                "question_text": "Which planet is closest to the Sun?",
+                "question_type": "short_answer",
+                "options": ["Venus", "Mercury", "Earth", "Mars"],
+                "correct_answer": "Mercury",
+                "explanation": "Mercury is the innermost planet.",
+                "marks": 1,
+            },
+            {
+                "question_text": "Why do plants need sunlight?",
+                "question_type": "short_answer",
+                "correct_answer": "Sunlight provides energy for photosynthesis.",
+                "marking_guide": "Mention photosynthesis and energy.",
+                "marks": 1,
+            },
+        ]
+        evaluation_response = {
+            "evaluations": [
+                {
+                    "question_id": 2,
+                    "marks_awarded": 1,
+                    "is_correct": True,
+                    "feedback": "Correct.",
+                    "missing_points": [],
+                    "answer_structure_feedback": "",
+                }
+            ]
+        }
+        with patch(
+            "app.services.examination_service.gemini_service.generate_json",
+            new=AsyncMock(side_effect=[
+                json.dumps({"questions": generated_questions}),
+                json.dumps(evaluation_response),
+            ]),
+        ):
+            created = await self.client.post(
+                "/api/examinations/",
+                json={
+                    "title": "Mixed Examination",
+                    "subject": "Science",
+                    "question_count": 2,
+                    "duration_minutes": 10,
+                    "question_types": ["mcq", "short_answer"],
+                    "difficulty": "Medium",
+                    "source_mode": "ai_only",
+                },
+            )
+            self.assertEqual(created.status_code, 200, created.text)
+            questions = created.json()["questions"]
+            self.assertEqual([question["question_type"] for question in questions], ["mcq", "short_answer"])
+            self.assertEqual(len(questions[0]["options"]), 4)
+            self.assertIsNone(questions[1]["options"])
+
+            started = await self.client.post(f"/api/examinations/{created.json()['id']}/start")
+            attempt = started.json()
+            self.assertEqual(attempt["questions"][0]["question_type"], "mcq")
+            self.assertEqual(len(attempt["questions"][0]["options"]), 4)
+            self.assertIsNone(attempt["questions"][1]["options"])
+            submitted = await self.client.post(
+                f"/api/examinations/attempts/{attempt['attempt_id']}/submit",
+                json={
+                    "answers": [
+                        {"question_id": attempt["questions"][0]["id"], "answer": "Mercury"},
+                        {"question_id": attempt["questions"][1]["id"], "answer": "For photosynthesis."},
+                    ],
+                    "visited_question_ids": [question["id"] for question in attempt["questions"]],
+                },
+            )
+
+        self.assertEqual(submitted.status_code, 200, submitted.text)
+        result = submitted.json()["result"]
+        self.assertEqual(result["correct_count"], 2)
+        self.assertEqual(result["score"], 2)
+        self.assertEqual([item["question_type"] for item in result["evaluations"]], ["mcq", "short_answer"])
+
+    async def test_pdf_mixed_source_preserves_mcq_options_and_generates_selected_short_answer(self):
+        extracted_mcq = {
+            "question_text": "Which gas do plants absorb?",
+            "question_type": "short_answer",
+            "options": ["Oxygen", "Nitrogen", "Carbon dioxide", "Hydrogen"],
+            "correct_answer": "Carbon dioxide",
+            "answer_source": "paper",
+            "marks": 1,
+        }
+        generated_short_answer = {
+            "question_text": "State one function of chlorophyll.",
+            "question_type": "short_answer",
+            "correct_answer": "It absorbs light energy for photosynthesis.",
+            "marking_guide": "Mention absorption of light energy.",
+            "marks": 1,
+        }
+        document = pymupdf.open()
+        page = document.new_page()
+        page.insert_text((72, 72), "Which gas do plants absorb? A) Oxygen B) Nitrogen C) Carbon dioxide D) Hydrogen")
+        pdf_bytes = document.tobytes()
+        document.close()
+
+        with patch(
+            "app.services.examination_service.gemini_service.generate_json",
+            new=AsyncMock(side_effect=[
+                json.dumps({"questions": [extracted_mcq]}),
+                json.dumps({"questions": [generated_short_answer]}),
+            ]),
+        ):
+            preview = await self.client.post(
+                "/api/examinations/sources/preview",
+                files={"files": ("biology-paper.pdf", pdf_bytes, "application/pdf")},
+            )
+            self.assertEqual(preview.status_code, 200, preview.text)
+            source_questions = preview.json()["sources"][0]["questions"]
+            self.assertEqual(source_questions[0]["question_type"], "mcq")
+            self.assertEqual(len(source_questions[0]["options"]), 4)
+
+            created = await self.client.post(
+                "/api/examinations/",
+                json={
+                    "title": "PDF Mixed Examination",
+                    "subject": "Biology",
+                    "question_count": 2,
+                    "duration_minutes": 10,
+                    "question_types": ["mcq", "short_answer"],
+                    "difficulty": "Medium",
+                    "source_mode": "mix",
+                    "source_questions": source_questions,
+                    "source_labels": ["biology-paper.pdf"],
+                },
+            )
+
+        self.assertEqual(created.status_code, 200, created.text)
+        questions = created.json()["questions"]
+        self.assertEqual([question["question_type"] for question in questions], ["mcq", "short_answer"])
+        self.assertEqual([question["source_type"] for question in questions], ["paper", "ai"])
+
+    async def test_pdf_paper_only_supports_mcq_short_answer_and_mixed_selections(self):
+        extracted_questions = [
+            {
+                "question_text": "Which gas do plants absorb?",
+                "question_type": "short_answer",
+                "options": ["Oxygen", "Nitrogen", "Carbon dioxide", "Hydrogen"],
+                "correct_answer": "Carbon dioxide",
+                "answer_source": "paper",
+                "marks": 1,
+            },
+            {
+                "question_text": "State one function of chlorophyll.",
+                "question_type": "short_answer",
+                "correct_answer": "It absorbs light energy for photosynthesis.",
+                "marking_guide": "Mention absorption of light energy.",
+                "answer_source": "paper",
+                "marks": 1,
+            },
+        ]
+        document = pymupdf.open()
+        page = document.new_page()
+        page.insert_text((72, 72), "A biology examination paper with two questions.")
+        pdf_bytes = document.tobytes()
+        document.close()
+
+        with patch(
+            "app.services.examination_service.gemini_service.generate_json",
+            new=AsyncMock(return_value=json.dumps({"questions": extracted_questions})),
+        ):
+            preview = await self.client.post(
+                "/api/examinations/sources/preview",
+                files={"files": ("biology-paper.pdf", pdf_bytes, "application/pdf")},
+            )
+        self.assertEqual(preview.status_code, 200, preview.text)
+        source_questions = preview.json()["sources"][0]["questions"]
+
+        for requested_types, requested_count, expected_types in (
+            (["mcq"], 1, ["mcq"]),
+            (["short_answer"], 1, ["short_answer"]),
+            (["mcq", "short_answer"], 2, ["mcq", "short_answer"]),
+        ):
+            created = await self.client.post(
+                "/api/examinations/",
+                json={
+                    "title": "PDF Type Selection",
+                    "subject": "Biology",
+                    "question_count": requested_count,
+                    "duration_minutes": 10,
+                    "question_types": requested_types,
+                    "difficulty": "Medium",
+                    "source_mode": "paper_only",
+                    "source_questions": source_questions,
+                    "source_labels": ["biology-paper.pdf"],
+                },
+            )
+            self.assertEqual(created.status_code, 200, created.text)
+            questions = created.json()["questions"]
+            self.assertEqual([question["question_type"] for question in questions], expected_types)
+            for question in questions:
+                if question["question_type"] == "mcq":
+                    self.assertEqual(len(question["options"]), 4)
+                else:
+                    self.assertIsNone(question["options"])
+
+    async def test_incomplete_mcq_is_rejected_instead_of_downgraded_to_written(self):
+        incomplete_mcq = {
+            "questions": [{
+                "question_text": "Which planet is closest to the Sun?",
+                "question_type": "short_answer",
+                "options": ["Venus", "Mercury", "Earth"],
+                "correct_answer": "Mercury",
+            }]
+        }
+        with patch(
+            "app.services.examination_service.gemini_service.generate_json",
+            new=AsyncMock(return_value=json.dumps(incomplete_mcq)),
+        ):
+            response = await self.client.post(
+                "/api/examinations/",
+                json={
+                    "title": "Incomplete MCQ",
+                    "subject": "Science",
+                    "question_count": 1,
+                    "duration_minutes": 5,
+                    "question_types": ["mcq"],
+                    "difficulty": "Easy",
+                    "source_mode": "ai_only",
+                },
+            )
+        self.assertEqual(response.status_code, 422)
+        self.assertIn("exactly four", response.json()["detail"])
 
     async def test_image_source_preview_uses_vision_and_does_not_store_upload(self):
         expected_question = {

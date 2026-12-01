@@ -44,23 +44,26 @@ class ExaminationService:
 
         question_type = str(question.get("question_type") or "").strip().casefold()
         question_type = QUESTION_TYPE_ALIASES.get(question_type, question_type)
-        options = question.get("options")
-        if not isinstance(options, list):
-            options = []
-        options = [str(option).strip() for option in options if str(option).strip()]
+        raw_options = question.get("options")
+        if raw_options is not None and not isinstance(raw_options, list):
+            raise ValueError(f'The question "{question_text[:80]}" has invalid answer options.')
+        options = [str(option).strip() for option in (raw_options or [])]
+        has_options = bool(options)
+        if has_options and any(not option for option in options):
+            raise ValueError(f'The MCQ "{question_text[:80]}" contains an empty answer option.')
 
-        if question_type not in QUESTION_TYPES:
-            question_type = "mcq" if options else "short_answer"
-        if question_type == "mcq" and len(options) < 2:
-            raise ValueError(f'The MCQ "{question_text[:80]}" is missing answer options.')
-        if question_type == "mcq" and len(set(option.casefold() for option in options)) != len(options):
+        if has_options or question_type == "mcq":
+            question_type = "mcq"
+            if len(options) != 4:
+                raise ValueError(f'The MCQ "{question_text[:80]}" must have exactly four answer options.')
+        elif question_type not in QUESTION_TYPES:
+            raise ValueError(f'The question "{question_text[:80]}" has an invalid or missing question type.')
+        if question_type == "mcq" and len(set(option.casefold() for option in options)) != 4:
             raise ValueError("A multiple-choice question contains duplicate options.")
-        if question_type != "mcq":
-            options = []
 
         correct_answer = str(question.get("correct_answer") or "").strip()
         if question_type == "mcq":
-            if correct_answer.upper() in {"A", "B", "C", "D", "E", "F", "G", "H"}:
+            if correct_answer.upper() in {"A", "B", "C", "D"}:
                 option_index = ord(correct_answer.upper()) - ord("A")
                 if option_index < len(options):
                     correct_answer = options[option_index]
@@ -95,6 +98,8 @@ class ExaminationService:
 The source is "{source_label}". Do not invent, complete, paraphrase, or add questions.
 Preserve the original numbering and wording as closely as possible. Mark unclear text with [unclear] rather than guessing.
 Classify each question as mcq, short_answer, or long_answer. Include options only when they are visible.
+If a question has four answer choices, classify it as mcq even if another type label seems plausible.
+An MCQ must have exactly four non-empty, distinct options and a correct_answer matching one option.
 If an official answer key or marking guide is visible, copy it and set answer_source to "paper".
 If no key is visible, solve the question or provide an expected answer/marking guide and set answer_source to "ai_estimate".
 For short/long answers, include a concise expected answer and marking_guide where possible.
@@ -166,6 +171,20 @@ Return only JSON with this shape:
         }
 
     @staticmethod
+    def _select_source_questions(
+        questions: Sequence[Dict[str, Any]],
+        distribution: Dict[str, int],
+    ) -> tuple[List[Dict[str, Any]], Dict[str, int]]:
+        selected: List[Dict[str, Any]] = []
+        selected_counts = {question_type: 0 for question_type in distribution}
+        for question in questions:
+            question_type = question["question_type"]
+            if selected_counts[question_type] < distribution[question_type]:
+                selected.append(question)
+                selected_counts[question_type] += 1
+        return selected, selected_counts
+
+    @staticmethod
     async def _generate_ai_questions(
         question_count: int,
         question_types: Sequence[str],
@@ -198,6 +217,7 @@ Question-type distribution: {json.dumps(distribution)}.
 Use only the supplied study-material context when it is present; otherwise use standard curriculum knowledge for the named subject and topic.
 Do not duplicate or lightly reword any question in the source-question list. Preserve factual accuracy.
 For every MCQ, provide exactly four distinct options, one correct_answer copied verbatim from an option, and an explanation.
+Always set question_type accurately; never represent a question with four options as short_answer or long_answer.
 For short_answer and long_answer questions, provide a model correct_answer and a marking_guide with key points.
 Use one consistent marks value of 1 unless a marks override is provided later.
 {("These should be similar new practice questions only; do not include the source questions themselves." if similar_only else "")}
@@ -255,19 +275,27 @@ Return only JSON:
             question for question in paper_questions
             if question["question_type"] in question_types
         ]
+        target_distribution = ExaminationService._question_type_distribution(
+            question_count,
+            question_types,
+        )
         if source_mode == "paper_only":
+            selected_questions, selected_counts = ExaminationService._select_source_questions(
+                paper_questions,
+                target_distribution,
+            )
             if not paper_questions:
                 raise ValueError("Upload or select a readable question paper for paper-only mode.")
-            if len(paper_questions) < question_count:
+            if len(selected_questions) < question_count:
                 raise ValueError(
-                    f"The source contains {len(paper_questions)} readable questions of the selected types, "
-                    f"fewer than the {question_count} requested. Reduce the question count or choose a mode "
-                    "that generates additional questions."
+                    "The source does not contain enough questions in the selected type distribution. "
+                    "Reduce the question count or choose a mode that generates additional questions."
                 )
-            selected_questions = paper_questions[:question_count]
         else:
-            selected_paper_questions = (
-                paper_questions[:question_count] if source_mode == "mix" else []
+            selected_paper_questions, selected_counts = (
+                ExaminationService._select_source_questions(paper_questions, target_distribution)
+                if source_mode == "mix"
+                else ([], {question_type: 0 for question_type in question_types})
             )
             generated_count = question_count - len(selected_paper_questions)
             generated_questions = []
@@ -281,13 +309,7 @@ Return only JSON:
                     source_questions=paper_questions,
                     context_text=context_text,
                     similar_only=source_mode == "similar",
-                    existing_type_counts={
-                        question_type: sum(
-                            question["question_type"] == question_type
-                            for question in selected_paper_questions
-                        )
-                        for question_type in question_types
-                    } if source_mode == "mix" else None,
+                    existing_type_counts=selected_counts if source_mode == "mix" else None,
                 )
             selected_questions = selected_paper_questions + [
                 {**question, "source_type": "ai"} for question in generated_questions
@@ -304,6 +326,12 @@ Return only JSON:
             seen_questions.add(normalized)
             if marks_per_question is not None:
                 question["marks"] = marks_per_question
+        actual_distribution = {
+            question_type: sum(question["question_type"] == question_type for question in selected_questions)
+            for question_type in question_types
+        }
+        if len(selected_questions) != question_count or actual_distribution != target_distribution:
+            raise ValueError("The available questions do not match the selected question-type distribution.")
         return selected_questions
 
     @staticmethod
