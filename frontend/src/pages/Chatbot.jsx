@@ -531,12 +531,12 @@ export default function Chatbot({ studentInfo }) {
         if (currentConvId) formData.append('conversation_id', currentConvId);
         attachedDocuments.forEach((document) => formData.append('document_ids', document.id));
         formData.append('response_style', selectedStyle);
-        response = await fetch('/api/chat/stream-image', {
+        response = await fetch(`${import.meta.env.VITE_API_BASE_URL?.replace(/\/+$/, '') || '/api'}/chat/stream-image`, {
           method: 'POST',
           body: formData,
         });
       } else {
-        response = await fetch('/api/chat/stream', {
+        response = await fetch(`${import.meta.env.VITE_API_BASE_URL?.replace(/\/+$/, '') || '/api'}/chat/stream`, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
