@@ -16,6 +16,7 @@ function AppContent() {
   const [mobileOpen, setMobileOpen] = useState(false);
   const [auth, setAuth] = useState({ loading: true, user: null, error: '' });
   const [signOutError, setSignOutError] = useState('');
+  const [authNotice, setAuthNotice] = useState('');
   const [studentInfo, setStudentInfo] = useState({
     student_name: 'Student',
     target_class: 'Class 10',
@@ -85,6 +86,12 @@ function AppContent() {
       });
   }, []);
 
+  useEffect(() => {
+    if (!authNotice) return undefined;
+    const timer = window.setTimeout(() => setAuthNotice(''), 4500);
+    return () => window.clearTimeout(timer);
+  }, [authNotice]);
+
   const handleSignOut = async () => {
     setSignOutError('');
     try {
@@ -108,8 +115,10 @@ function AppContent() {
           </div>
         )}
         <AuthPage
+          key={location.pathname}
           onAuthenticated={(user) => {
             setAuth({ loading: false, user, error: '' });
+            setAuthNotice(`Welcome back, ${user.full_name || user.email}.`);
             fetchGlobalSettings();
           }}
         />
@@ -165,6 +174,7 @@ function AppContent() {
       <Sidebar
         mobileOpen={mobileOpen}
         setMobileOpen={setMobileOpen}
+        user={auth.user}
         studentInfo={studentInfo}
         onSignOut={handleSignOut}
         signOutError={signOutError}
@@ -178,9 +188,16 @@ function AppContent() {
           onToggleMobile={() => setMobileOpen(!mobileOpen)}
           geminiStatus={geminiStatus}
           onRefreshStatus={refreshGeminiStatus}
+          user={auth.user}
+          onSignOut={handleSignOut}
         />
 
         <main className="flex-1 p-4 sm:p-6 lg:p-8 overflow-y-auto">
+          {authNotice && (
+            <p role="status" className="mb-4 rounded-lg border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm text-emerald-800">
+              {authNotice}
+            </p>
+          )}
           <Routes>
             <Route
               path="/"

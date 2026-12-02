@@ -13,9 +13,18 @@ async def test_full_pipeline():
     async with httpx.AsyncClient(transport=transport, base_url="http://test", timeout=30.0) as client:
         r = await client.post(
             "/api/auth/signup",
-            json={"email": "pipeline@example.com", "password": "Strong-Testing-123"},
+            json={
+                "full_name": "Pipeline Student",
+                "email": "pipeline@example.com",
+                "password": "Strong-Testing-123",
+            },
         )
         assert r.status_code == 201, f"Sign-up failed: {r.text}"
+        r = await client.post(
+            "/api/auth/signin",
+            json={"email": "pipeline@example.com", "password": "Strong-Testing-123"},
+        )
+        assert r.status_code == 200, f"Sign-in failed: {r.text}"
 
         print("=== 1. Testing Root & Health ===")
         r = await client.get("/api/health")

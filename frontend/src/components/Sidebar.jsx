@@ -16,10 +16,27 @@ import {
 export default function Sidebar({
   mobileOpen,
   setMobileOpen,
+  user,
   studentInfo,
   onSignOut,
   signOutError,
 }) {
+  const authenticatedName = user?.full_name?.trim();
+  const settingsName = studentInfo?.student_name?.trim();
+  const displayName = authenticatedName && authenticatedName.toLowerCase() !== 'student'
+    ? authenticatedName
+    : settingsName || 'Student';
+  const academicYear = studentInfo?.academic_year?.trim();
+  const yearLabels = {
+    'first year': '1st Year',
+    'second year': '2nd Year',
+    'third year': '3rd Year',
+    'fourth year': '4th Year',
+  };
+  const academicYearLabel = academicYear
+    ? yearLabels[academicYear.toLowerCase()] || academicYear
+    : 'Academic year not set';
+
   const navItems = [
     { name: 'Dashboard', path: '/', icon: LayoutDashboard },
     { name: 'AI Chatbot', path: '/chat', icon: MessageSquare, highlight: true },
@@ -106,27 +123,25 @@ export default function Sidebar({
 
         {/* Student Status Badge at Bottom */}
         <div className="p-4 border-t border-white/10 bg-black/10">
-          <div className="flex items-center gap-3 p-2.5 rounded-xl bg-white/5 border border-white/10 shadow-xs">
-            <div className="w-9 h-9 rounded-lg bg-brand-500/20 text-white flex items-center justify-center font-bold text-sm">
-              {studentInfo?.student_name ? studentInfo.student_name[0].toUpperCase() : 'S'}
-            </div>
-            <div className="flex-1 min-w-0">
-              <p className="text-xs font-semibold text-white truncate">
-                {studentInfo?.student_name || 'Student'}
-              </p>
-              <p className="text-[11px] text-white/55 truncate flex items-center gap-1">
-                <BookOpen className="w-3 h-3 text-white/50" />
-                {studentInfo?.target_class || 'Class 10'} • {
-                  studentInfo?.education_level === 'Engineering'
-                    ? 'Engineering'
-                    : studentInfo?.favorite_subject || 'Science'
-                }
-              </p>
+          <div className="rounded-xl border border-white/10 bg-white/5 p-2.5 shadow-xs">
+            <div className="flex min-w-0 items-center gap-3">
+              <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-brand-500/20 text-sm font-bold text-white">
+                {displayName.charAt(0).toUpperCase()}
+              </div>
+              <div className="min-w-0 flex-1">
+                <p className="break-words text-xs font-semibold leading-4 text-white">
+                  {displayName}
+                </p>
+                <p className="mt-0.5 flex items-center gap-1 text-[11px] leading-4 text-white/55">
+                  <BookOpen className="h-3 w-3 shrink-0 text-white/50" />
+                  <span className="break-words">{academicYearLabel}</span>
+                </p>
+              </div>
             </div>
             <button
               type="button"
               onClick={onSignOut}
-              className="mt-3 flex w-full items-center justify-center gap-2 rounded-lg px-3 py-2 text-sm font-medium text-white/70 transition hover:bg-white/10 hover:text-white"
+              className="mt-2 flex w-full items-center justify-center gap-2 rounded-lg px-3 py-2 text-sm font-medium text-white/70 transition hover:bg-white/10 hover:text-white"
             >
               <LogOut className="h-4 w-4" />
               Sign out

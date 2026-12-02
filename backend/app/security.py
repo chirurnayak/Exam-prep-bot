@@ -111,9 +111,9 @@ def require_ai_user(
     return user
 
 
-def enforce_auth_rate_limit(request: Request, identifier: str) -> None:
+def enforce_auth_rate_limit(request: Request, identifier: str, action: str = "signin") -> None:
     client_ip = request.client.host if request.client else "unknown"
-    keys = (f"ip:{client_ip}", f"identity:{identifier}")
+    keys = (f"{action}:ip:{client_ip}", f"{action}:identity:{identifier}")
     now = datetime.utcnow()
     cutoff = now - timedelta(minutes=15)
     with _auth_attempt_lock:
@@ -129,15 +129,15 @@ def enforce_auth_rate_limit(request: Request, identifier: str) -> None:
             if len(recent) >= 10:
                 raise HTTPException(
                     status_code=status.HTTP_429_TOO_MANY_REQUESTS,
-                    detail="Too many sign-in attempts. Wait 15 minutes and try again.",
+                    detail="Too many authentication attempts. Wait 15 minutes and try again.",
                 )
 
 
-def record_auth_failure(request: Request, identifier: str) -> None:
+def record_auth_attempt(request: Request, identifier: str, action: str = "signin") -> None:
     client_ip = request.client.host if request.client else "unknown"
     now = datetime.utcnow()
     with _auth_attempt_lock:
-        for key in (f"ip:{client_ip}", f"identity:{identifier}"):
+        for key in (f"{action}:ip:{client_ip}", f"{action}:identity:{identifier}"):
             _auth_attempts.setdefault(key, []).append(now)
 
 

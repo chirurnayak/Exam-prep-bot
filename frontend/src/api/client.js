@@ -15,6 +15,8 @@ export const authApi = {
   signUp: (credentials) => api.post('/auth/signup', credentials),
   signOut: () => api.post('/auth/signout'),
   me: () => api.get('/auth/me'),
+  forgotPassword: (payload) => api.post('/auth/forgot-password', payload),
+  resetPassword: (payload) => api.post('/auth/reset-password', payload),
 };
 
 export const dashboardApi = {

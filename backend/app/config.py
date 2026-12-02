@@ -27,7 +27,17 @@ EMBEDDING_MODEL_NAME = os.getenv("EMBEDDING_MODEL", "all-MiniLM-L6-v2")
 GCS_BUCKET = os.getenv("GCS_BUCKET", "").strip()
 SESSION_COOKIE_NAME = "exammate_session"
 SESSION_TTL_SECONDS = 7 * 24 * 60 * 60
+SESSION_BROWSER_TTL_SECONDS = 12 * 60 * 60
 SECURE_COOKIES = os.getenv("APP_ENV", "development").strip().casefold() == "production"
+SMTP_HOST = os.getenv("SMTP_HOST", "").strip()
+SMTP_PORT = int(os.getenv("SMTP_PORT", "587"))
+SMTP_USERNAME = os.getenv("SMTP_USERNAME", "").strip()
+SMTP_PASSWORD = os.getenv("SMTP_PASSWORD", "")
+SMTP_FROM_EMAIL = os.getenv("SMTP_FROM_EMAIL", "").strip()
+FRONTEND_URL = os.getenv(
+    "FRONTEND_URL",
+    os.getenv("FRONTEND_ORIGINS", "http://localhost:5173").split(",")[0],
+).strip().rstrip("/")
 GEMINI_DAILY_LIMIT_PER_USER = int(os.getenv("GEMINI_DAILY_LIMIT_PER_USER", "20"))
 GEMINI_DAILY_LIMIT_GLOBAL = int(os.getenv("GEMINI_DAILY_LIMIT_GLOBAL", "100"))
 

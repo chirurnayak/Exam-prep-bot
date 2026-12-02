@@ -26,6 +26,10 @@ def run_postgresql_migrations():
 
     with engine.begin() as connection:
         connection.exec_driver_sql(
+            "ALTER TABLE users ADD COLUMN IF NOT EXISTS "
+            "full_name VARCHAR(100) NOT NULL DEFAULT 'Student'"
+        )
+        connection.exec_driver_sql(
             "ALTER TABLE document_chunks "
             "ADD COLUMN IF NOT EXISTS embedding vector(384)"
         )
@@ -70,6 +74,9 @@ def run_sqlite_migrations():
             return {row[1] for row in rows}
 
         migrations = {
+            "users": {
+                "full_name": "VARCHAR(100) NOT NULL DEFAULT 'Student'",
+            },
             "student_settings": {
                 "owner_id": "INTEGER REFERENCES users(id) ON DELETE CASCADE",
                 "education_level": "TEXT DEFAULT 'School'",

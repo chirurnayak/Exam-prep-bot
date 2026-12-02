@@ -101,9 +101,18 @@ class DocumentUploadApiTests(unittest.IsolatedAsyncioTestCase):
         )
         signed_up = await self.client.post(
             "/api/auth/signup",
-            json={"email": "storage@example.com", "password": "Strong-Testing-123"},
+            json={
+                "full_name": "Storage Student",
+                "email": "storage@example.com",
+                "password": "Strong-Testing-123",
+            },
         )
         self.assertEqual(signed_up.status_code, 201, signed_up.text)
+        signed_in = await self.client.post(
+            "/api/auth/signin",
+            json={"email": "storage@example.com", "password": "Strong-Testing-123"},
+        )
+        self.assertEqual(signed_in.status_code, 200, signed_in.text)
 
     async def asyncTearDown(self):
         await self.client.aclose()

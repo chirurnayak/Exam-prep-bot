@@ -49,6 +49,13 @@
 - **Student Profile**: Customize Student Name, Target Grade/Class, and Primary Subject.
 - **Gemini Integration**: Test the backend API connection and configure the model through environment variables. API keys are never sent to the browser.
 
+### 7. 🔐 Accounts & Private Study Workspaces
+- Register with a name, email, and 12+ character password; passwords are stored as Argon2 hashes.
+- Sign in uses an HTTP-only, same-site session cookie. “Remember me” controls whether the browser keeps the cookie; sessions are revoked on sign-out and password reset.
+- Chatbot, study materials, settings, quizzes, exams, and progress APIs require an authenticated session and scope data to its owner.
+- Password recovery is enabled by configuring `SMTP_HOST`, `SMTP_PORT`, `SMTP_USERNAME`, `SMTP_PASSWORD`, `SMTP_FROM_EMAIL`, and the public frontend `FRONTEND_URL`. Without these settings, the recovery page reports that email delivery is not configured and does not claim to send a link.
+- On startup, the existing database is migrated in place to add the user's display name; no database replacement is needed. Older records without an owner remain unassigned rather than being exposed to an arbitrary account.
+
 ---
 
 ## 🛠️ Technology Stack
@@ -79,6 +86,8 @@ notepad backend\.env
 ```
 
 Edit `backend\.env` and set `GEMINI_API_KEY` to a key from Google AI Studio. `GEMINI_MODEL` defaults to `gemini-3.5-flash-lite`. Never commit the `.env` file.
+
+To enable password-reset email, set `FRONTEND_URL` to the browser-facing app URL and provide the SMTP settings listed above in `backend\.env`. Keep SMTP credentials server-side and out of frontend environment files.
 
 ### 3. Install frontend dependencies
 ```bash

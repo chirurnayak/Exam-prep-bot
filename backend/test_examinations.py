@@ -17,6 +17,7 @@ from app.database import Base, get_db
 from app.main import app
 from app.services.examination_service import examination_service
 from app.services.gemini_service import GeminiServiceError
+from app.security import _auth_attempt_lock, _auth_attempts
 
 
 MCQ_QUESTIONS = {
@@ -43,6 +44,8 @@ MCQ_QUESTIONS = {
 
 class ExaminationApiTests(unittest.IsolatedAsyncioTestCase):
     async def asyncSetUp(self):
+        with _auth_attempt_lock:
+            _auth_attempts.clear()
         self.engine = create_engine(
             "sqlite://",
             connect_args={"check_same_thread": False},
@@ -65,9 +68,18 @@ class ExaminationApiTests(unittest.IsolatedAsyncioTestCase):
         )
         signed_up = await self.client.post(
             "/api/auth/signup",
-            json={"email": "student@example.com", "password": "Strong-Testing-123"},
+            json={
+                "full_name": "Test Student",
+                "email": "student@example.com",
+                "password": "Strong-Testing-123",
+            },
         )
         self.assertEqual(signed_up.status_code, 201, signed_up.text)
+        signed_in = await self.client.post(
+            "/api/auth/signin",
+            json={"email": "student@example.com", "password": "Strong-Testing-123"},
+        )
+        self.assertEqual(signed_in.status_code, 200, signed_in.text)
 
     async def asyncTearDown(self):
         await self.client.aclose()
@@ -116,9 +128,18 @@ class ExaminationApiTests(unittest.IsolatedAsyncioTestCase):
 
             response = await second_user.post(
                 "/api/auth/signup",
-                json={"email": "another@example.com", "password": "Another-Testing-123"},
+                json={
+                    "full_name": "Another Student",
+                    "email": "another@example.com",
+                    "password": "Another-Testing-123",
+                },
             )
             self.assertEqual(response.status_code, 201, response.text)
+            response = await second_user.post(
+                "/api/auth/signin",
+                json={"email": "another@example.com", "password": "Another-Testing-123"},
+            )
+            self.assertEqual(response.status_code, 200, response.text)
             self.assertEqual((await second_user.get("/api/examinations/")).json(), [])
             self.assertEqual(
                 (await second_user.get(f"/api/examinations/detail/{created.json()['id']}")).status_code,
