@@ -2,7 +2,7 @@
   "rewrites": [
     {
       "source": "/api/:path*",
-      "destination": "https://exam-prep-bot-api.onrender.com/api/:path*"
+      "destination": "https://exam-prep-bot-tbph.onrender.com/api/:path*"
     },
     {
       "source": "/(.*)",
