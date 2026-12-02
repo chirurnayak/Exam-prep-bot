@@ -1,0 +1,10 @@
+# Vercel installs runtime dependencies from requirements.txt.
+venv/
+.venv/
+
+# Local Python bytecode and caches.
+__pycache__/
+*.py[cod]
+
+# Local secrets belong in Vercel environment variables.
+.env
