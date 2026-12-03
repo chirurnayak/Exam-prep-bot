@@ -8,6 +8,7 @@ from app.database import (
     run_postgresql_migrations,
     run_sqlite_migrations,
 )
+from app.config import MAX_FILE_SIZE_MB
 from app.routers import auth, dashboard, chat, documents, quizzes, examinations, settings, study_planner, timetable
 
 # Create all database tables
@@ -38,6 +39,19 @@ async def validate_browser_origin(request, call_next):
         origin = request.headers.get("origin")
         if origin and origin.rstrip("/") not in frontend_origins:
             return JSONResponse(status_code=403, content={"detail": "Request origin is not allowed."})
+    if request.method == "POST" and request.url.path == "/api/documents/upload":
+        content_length = request.headers.get("content-length")
+        if content_length:
+            try:
+                request_size = int(content_length)
+            except ValueError:
+                return JSONResponse(status_code=400, content={"detail": "Invalid upload content length."})
+            request_limit = MAX_FILE_SIZE_MB * 1024 * 1024 + 1024 * 1024
+            if request_size > request_limit:
+                return JSONResponse(
+                    status_code=413,
+                    content={"detail": f"Upload request exceeds the {MAX_FILE_SIZE_MB}MB file limit."},
+                )
     return await call_next(request)
 
 

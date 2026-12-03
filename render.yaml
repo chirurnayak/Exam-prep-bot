@@ -19,4 +19,4 @@ services:
       - key: GEMINI_MODEL
         value: gemini-3.5-flash-lite
       - key: FRONTEND_ORIGINS
-        sync: false
+        value: https://exam-prep-bot-frontend.onrender.com

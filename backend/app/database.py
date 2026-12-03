@@ -30,6 +30,12 @@ def run_postgresql_migrations():
             "full_name VARCHAR(100) NOT NULL DEFAULT 'Student'"
         )
         connection.exec_driver_sql(
+            "ALTER TABLE documents ADD COLUMN IF NOT EXISTS content_hash VARCHAR(64)"
+        )
+        connection.exec_driver_sql(
+            "ALTER TABLE documents ADD COLUMN IF NOT EXISTS processing_started_at TIMESTAMP"
+        )
+        connection.exec_driver_sql(
             "ALTER TABLE document_chunks "
             "ADD COLUMN IF NOT EXISTS embedding vector(384)"
         )
@@ -58,6 +64,10 @@ def run_postgresql_migrations():
             connection.exec_driver_sql(
                 f"CREATE INDEX IF NOT EXISTS ix_{table}_owner_id ON {table} (owner_id)"
             )
+        connection.exec_driver_sql(
+            "CREATE UNIQUE INDEX IF NOT EXISTS uq_documents_owner_content_hash "
+            "ON documents (owner_id, content_hash)"
+        )
         connection.exec_driver_sql(
             "CREATE UNIQUE INDEX IF NOT EXISTS ix_student_settings_owner_id "
             "ON student_settings (owner_id)"
@@ -89,6 +99,7 @@ def run_sqlite_migrations():
             },
             "documents": {
                 "owner_id": "INTEGER REFERENCES users(id) ON DELETE CASCADE",
+                "content_hash": "VARCHAR(64)",
                 "education_level": "TEXT DEFAULT 'School'",
                 "university": "TEXT DEFAULT ''",
                 "scheme": "TEXT DEFAULT ''",
@@ -98,6 +109,7 @@ def run_sqlite_migrations():
                 "document_type": "TEXT DEFAULT 'Notes'",
                 "module": "TEXT DEFAULT ''",
                 "processing_status": "TEXT DEFAULT 'completed'",
+                "processing_started_at": "TIMESTAMP",
                 "metadata_json": "JSON",
             },
             "document_chunks": {
@@ -178,6 +190,10 @@ def run_sqlite_migrations():
             connection.exec_driver_sql(
                 f"CREATE INDEX IF NOT EXISTS ix_{table}_owner_id ON {table} (owner_id)"
             )
+        connection.exec_driver_sql(
+            "CREATE UNIQUE INDEX IF NOT EXISTS uq_documents_owner_content_hash "
+            "ON documents (owner_id, content_hash)"
+        )
         connection.exec_driver_sql(
             "CREATE UNIQUE INDEX IF NOT EXISTS ix_student_settings_owner_id "
             "ON student_settings (owner_id)"

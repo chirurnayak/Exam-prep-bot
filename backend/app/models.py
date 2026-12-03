@@ -1,5 +1,5 @@
 import datetime
-from sqlalchemy import Column, Integer, String, Text, DateTime, ForeignKey, Float, Boolean, JSON, Table, UniqueConstraint
+from sqlalchemy import Column, Integer, String, Text, DateTime, ForeignKey, Float, Boolean, JSON, Table, UniqueConstraint, Index
 from sqlalchemy.orm import relationship
 from pgvector.sqlalchemy import Vector
 from app.database import Base
@@ -81,12 +81,16 @@ class StudentSetting(Base):
 
 class Document(Base):
     __tablename__ = "documents"
+    __table_args__ = (
+        Index("uq_documents_owner_content_hash", "owner_id", "content_hash", unique=True),
+    )
 
     id = Column(Integer, primary_key=True, index=True)
     owner_id = Column(Integer, ForeignKey("users.id", ondelete="CASCADE"), nullable=True, index=True)
     filename = Column(String(255), nullable=False)
     file_path = Column(String(500), nullable=False)
     file_size = Column(Integer, nullable=False)
+    content_hash = Column(String(64), nullable=True)
     page_count = Column(Integer, default=0)
     chunk_count = Column(Integer, default=0)
     subject = Column(String(100), default="General")
@@ -100,6 +104,7 @@ class Document(Base):
     document_type = Column(String(50), default="Notes")
     module = Column(String(100), default="")
     processing_status = Column(String(30), default="completed")
+    processing_started_at = Column(DateTime, nullable=True)
     metadata_json = Column(JSON, default=dict)
     uploaded_at = Column(DateTime, default=datetime.datetime.utcnow)
 

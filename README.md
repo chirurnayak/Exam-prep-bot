@@ -20,15 +20,17 @@
 - **Answer Copying**: One-click clipboard copy for study notes.
 - **Academic Question Suggestions**: Pre-loaded subject-specific questions.
 
-### 2. 📚 PDF Study Materials & RAG Knowledge Retrieval
-- **Textbook & Notes Ingestion**: Upload chapter PDFs, class handouts, or revision guides (up to 30MB).
-- **Intelligent Processing**: Extracts clean text page-by-page using **PyMuPDF (`pymupdf`)** and divides text into structured knowledge chunks with page numbers.
-- **Semantic Vector Storage**: Indexes chunks into **ChromaDB** using **Sentence Transformers (`all-MiniLM-L6-v2`)**.
+### 2. 📚 Study Materials & RAG Knowledge Retrieval
+- **Textbook & Notes Ingestion**: Upload PDF, DOCX, and UTF-8 TXT study materials (up to 30MB each).
+- **Responsive Processing**: Files are staged in bounded chunks, deduplicated by content, and processed in the background with per-file status and retry support. A retry requeues failed or processing jobs stalled for over 15 minutes.
+- **Safe Schema Updates**: Existing SQLite and PostgreSQL databases add nullable content-hash and processing-lease columns automatically; no manual migration is required.
+- **Page-aware extraction**: PDFs are extracted with **PyMuPDF (`pymupdf`)**; DOCX and TXT are streamed into structured knowledge chunks.
+- **Semantic Vector Storage**: Indexes chunks into **ChromaDB** using **Sentence Transformers (`all-MiniLM-L6-v2`)**, in small batches to limit memory use.
 - **Grounded Answers & Citations**: Answers are grounded directly in the student's uploaded material with clickable verification citations: `[Source: Science_Ch6.pdf, Page 2]`.
 - **Zero Fabrication**: If the textbook does not contain sufficient details, the tutor explicitly tells the student instead of inventing unsupported claims.
 
 ### 3. 🎯 AI Quiz Generator & Practice Testing
-- **Custom Practice Quizzes**: Generate tests on any syllabus topic or directly from uploaded PDF chapters.
+- **Custom Practice Quizzes**: Generate tests on any syllabus topic or directly from uploaded study materials.
 - **Configurable Difficulty & Length**: Choose Easy, Medium, or Hard difficulty, and 3, 5, or 10 questions.
 - **Interactive Quiz Interface**: Clean card layout, progress tracker, and intuitive option selection.
 - **Instant Scoring & Celebratory Feedback**: Real-time scoring, percentage calculation, and confetti celebration for high performers.
@@ -64,7 +66,7 @@
 | :--- | :--- |
 | **Frontend** | React 18, Vite, Tailwind CSS, Axios, React Router v7, Lucide Icons, React Markdown |
 | **Backend** | Python 3.11, FastAPI, Uvicorn, Pydantic, SQLAlchemy ORM, SQLite (local) / PostgreSQL (Cloud Run) |
-| **PDF Extraction** | PyMuPDF (`pymupdf` / `fitz`) with page-level chunking |
+| **Document Extraction** | PyMuPDF (`pymupdf` / `fitz`) for PDFs, streaming UTF-8 and DOCX XML extraction |
 | **Vector DB / RAG**| ChromaDB + SQLite retrieval (local), pgvector + PostgreSQL retrieval (Cloud Run), Sentence Transformers (`all-MiniLM-L6-v2`) |
 | **AI Inference** | Google Gemini API (`google-genai`, configurable Gemini Flash model) |
 

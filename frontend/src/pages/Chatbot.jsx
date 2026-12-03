@@ -26,13 +26,38 @@ import { chatApi, documentsApi } from '../api/client';
 
 const MAX_IMAGE_SIZE_MB = 10;
 const MAX_IMAGE_SIZE_BYTES = MAX_IMAGE_SIZE_MB * 1024 * 1024;
+const MAX_DOCUMENT_SIZE_MB = 30;
+const MAX_DOCUMENT_SIZE_BYTES = MAX_DOCUMENT_SIZE_MB * 1024 * 1024;
 const DEFAULT_IMAGE_MESSAGE = 'Please inspect the attached image. Identify the visible content, extract and explain readable text, and answer any visible questions.';
+const SUPPORTED_DOCUMENT_EXTENSIONS = new Set(['pdf', 'docx', 'txt']);
 const SUPPORTED_IMAGE_TYPES = {
   png: ['image/png'],
   jpg: ['image/jpeg', 'image/jpg'],
   jpeg: ['image/jpeg', 'image/jpg'],
   webp: ['image/webp'],
 };
+
+const waitForUploadPoll = (delay, signal) => new Promise((resolve, reject) => {
+  if (signal.aborted) {
+    const error = new Error('Upload canceled.');
+    error.name = 'AbortError';
+    reject(error);
+    return;
+  }
+
+  const timeout = setTimeout(() => {
+    signal.removeEventListener('abort', handleAbort);
+    resolve();
+  }, delay);
+  const handleAbort = () => {
+    clearTimeout(timeout);
+    signal.removeEventListener('abort', handleAbort);
+    const error = new Error('Upload canceled.');
+    error.name = 'AbortError';
+    reject(error);
+  };
+  signal.addEventListener('abort', handleAbort, { once: true });
+});
 
 const RESPONSE_STYLES = [
   { id: 'fast', label: 'Fast Answer', desc: 'Concise answer with faster generation' },
@@ -59,6 +84,8 @@ export default function Chatbot({ studentInfo }) {
   const [documents, setDocuments] = useState([]);
   const [attachedDocuments, setAttachedDocuments] = useState([]);
   const [uploadingFiles, setUploadingFiles] = useState(false);
+  const [uploadQueue, setUploadQueue] = useState([]);
+  const [isDocumentDragActive, setIsDocumentDragActive] = useState(false);
   const [uploadError, setUploadError] = useState('');
   const [chatError, setChatError] = useState('');
   const [pendingImage, setPendingImage] = useState(null);
@@ -76,6 +103,8 @@ export default function Chatbot({ studentInfo }) {
   const textareaRef = useRef(null);
   const fileInputRef = useRef(null);
   const imageFileInputRef = useRef(null);
+  const uploadControllersRef = useRef(new Map());
+  const cancelledUploadsRef = useRef(new Set());
   const recognitionRef = useRef(null);
   const voiceSessionRef = useRef(null);
   const imagePreviewUrlsRef = useRef(new Set());
@@ -199,6 +228,8 @@ export default function Chatbot({ studentInfo }) {
   };
 
   useEffect(() => () => {
+    uploadControllersRef.current.forEach((controller) => controller.abort());
+    uploadControllersRef.current.clear();
     const recognition = recognitionRef.current;
     if (recognition) {
       if (voiceSessionRef.current) voiceSessionRef.current.cancelled = true;
@@ -384,53 +415,270 @@ export default function Chatbot({ studentInfo }) {
     }
   };
 
-  const handleUploadFiles = async (event) => {
+  const updateUploadQueueItem = (uploadId, updates) => {
+    setUploadQueue((current) => current.map((item) => (
+      item.id === uploadId ? { ...item, ...updates } : item
+    )));
+  };
+
+  const upsertDocument = (document) => {
+    setDocuments((current) => [
+      document,
+      ...current.filter((item) => item.id !== document.id),
+    ]);
+  };
+
+  const getUploadErrorMessage = (error) => {
+    const detail = error.response?.data?.detail;
+    if (typeof detail === 'string') return detail;
+    if (error.code === 'ERR_CANCELED' || error.name === 'AbortError') return 'Upload canceled.';
+    if (error.isAxiosError && !error.response) {
+      return 'Connection interrupted. Check your network and retry this file.';
+    }
+    if (error.message) return error.message;
+    return 'The upload failed. Please retry this file.';
+  };
+
+  const uploadOneDocument = async (item, conversationId) => {
+    const controller = new AbortController();
+    uploadControllersRef.current.set(item.id, controller);
+    updateUploadQueueItem(item.id, { status: 'uploading', progress: 0, error: '' });
+
+    try {
+      const formData = new FormData();
+      formData.append('file', item.file);
+      const educationLevel = studentInfo?.education_level || 'School';
+      formData.append('education_level', educationLevel);
+      formData.append('subject', studentInfo?.favorite_subject || 'General');
+      if (educationLevel === 'Engineering') {
+        formData.append('class_grade', studentInfo?.academic_year || '');
+        formData.append('university', studentInfo?.university || '');
+        formData.append('scheme', studentInfo?.scheme || '');
+        formData.append('branch', studentInfo?.branch || '');
+        formData.append('academic_year', studentInfo?.academic_year || '');
+        formData.append('semester', studentInfo?.semester || '');
+      } else {
+        formData.append('class_grade', studentInfo?.target_class || 'Class 10');
+      }
+
+      const response = await documentsApi.upload(formData, {
+        signal: controller.signal,
+        onUploadProgress: (event) => {
+          if (!event.total || controller.signal.aborted) return;
+          const progress = Math.min(100, Math.round((event.loaded / event.total) * 100));
+          updateUploadQueueItem(item.id, {
+            progress,
+            status: progress === 100 ? 'processing' : 'uploading',
+          });
+        },
+      });
+      let document = response.data;
+      updateUploadQueueItem(item.id, {
+        documentId: document.id,
+        progress: 100,
+        status: document.processing_status === 'processing' ? 'processing' : 'waiting',
+      });
+      upsertDocument(document);
+
+      let consecutiveConnectionErrors = 0;
+      for (let attempt = 0; attempt < 400; attempt += 1) {
+        if (document.processing_status === 'needs_review') {
+          const message = document.processing_error || 'No selectable text was found in this document.';
+          updateUploadQueueItem(item.id, {
+            status: 'failed',
+            progress: 100,
+            error: message,
+            retryable: false,
+          });
+          upsertDocument(document);
+          throw new Error(message);
+        }
+        if (document.processing_status === 'completed') {
+          updateUploadQueueItem(item.id, {
+            status: 'completed',
+            progress: 100,
+          });
+          upsertDocument(document);
+          return document;
+        }
+        if (document.processing_status === 'failed') {
+          throw new Error(document.processing_error || 'The server could not process this document.');
+        }
+
+        await waitForUploadPoll(1500, controller.signal);
+        try {
+          const statusResponse = await documentsApi.get(document.id, { signal: controller.signal });
+          document = statusResponse.data;
+          consecutiveConnectionErrors = 0;
+          updateUploadQueueItem(item.id, {
+            documentId: document.id,
+            progress: 100,
+            status: document.processing_status === 'waiting' ? 'waiting' : 'processing',
+          });
+          upsertDocument(document);
+        } catch (error) {
+          if (controller.signal.aborted || error.name === 'AbortError') throw error;
+          if (error.response && error.response.status < 500) {
+            throw new Error(getUploadErrorMessage(error));
+          }
+          consecutiveConnectionErrors += 1;
+          if (consecutiveConnectionErrors >= 5) {
+            throw new Error('Connection interrupted while checking processing. Retry this file to resume safely.');
+          }
+        }
+      }
+      throw new Error('Processing is taking longer than expected. Retry this file to check again.');
+    } finally {
+      if (uploadControllersRef.current.get(item.id) === controller) {
+        uploadControllersRef.current.delete(item.id);
+      }
+    }
+  };
+
+  const attachCompletedDocuments = async (conversationId, completedDocuments) => {
+    const readyDocuments = completedDocuments.filter(
+      (document) => document.processing_status === 'completed',
+    );
+    if (!readyDocuments.length) return;
+    const byId = new Map(
+      [...attachedDocuments, ...readyDocuments].map((document) => [document.id, document]),
+    );
+    await updateAttachedDocuments(conversationId, Array.from(byId.values()));
+  };
+
+  const validateDocumentFile = (file) => {
+    const extension = file.name.split('.').pop()?.toLowerCase();
+    if (!SUPPORTED_DOCUMENT_EXTENSIONS.has(extension)) {
+      return 'Unsupported file type. Choose a PDF, DOCX, or TXT file.';
+    }
+    if (file.size === 0) return 'This file is empty.';
+    if (file.size > MAX_DOCUMENT_SIZE_BYTES) {
+      return `Files must be ${MAX_DOCUMENT_SIZE_MB}MB or smaller.`;
+    }
+    return '';
+  };
+
+  const enqueueDocumentFiles = async (files) => {
+    if (!files.length) return;
+    const items = files.map((file, index) => {
+      const validationError = validateDocumentFile(file);
+      return {
+        id: window.crypto?.randomUUID?.() || `${Date.now()}-${index}-${Math.random()}`,
+        file,
+        filename: file.name,
+        status: validationError ? 'failed' : 'waiting',
+        progress: 0,
+        error: validationError,
+        retryable: !validationError,
+        documentId: null,
+      };
+    });
+    setUploadQueue((current) => [...current, ...items]);
+    const readyItems = items.filter((item) => !item.error);
+    if (!readyItems.length) return;
+
+    setUploadingFiles(true);
+    setUploadError('');
+    let conversationId;
+    try {
+      conversationId = await ensureConversation();
+    } catch (error) {
+      const message = getUploadErrorMessage(error);
+      readyItems.forEach((item) => updateUploadQueueItem(item.id, { status: 'failed', error: message }));
+      setUploadingFiles(false);
+      return;
+    }
+
+    const completedDocuments = [];
+    let nextItemIndex = 0;
+    const uploadWorker = async () => {
+      while (nextItemIndex < readyItems.length) {
+        const item = readyItems[nextItemIndex];
+        nextItemIndex += 1;
+        if (cancelledUploadsRef.current.has(item.id)) continue;
+        try {
+          completedDocuments.push(await uploadOneDocument(item, conversationId));
+        } catch (error) {
+          console.error(`Study material upload failed for ${item.filename}:`, error);
+          updateUploadQueueItem(item.id, { status: 'failed', error: getUploadErrorMessage(error) });
+        }
+      }
+    };
+
+    try {
+      await Promise.all(
+        Array.from({ length: Math.min(2, readyItems.length) }, () => uploadWorker()),
+      );
+      try {
+        await attachCompletedDocuments(conversationId, completedDocuments);
+      } catch (error) {
+        console.error('Could not attach uploaded study materials to this chat:', error);
+        setUploadError(error.response?.data?.detail || 'Files uploaded, but could not attach them to this chat.');
+      }
+    } finally {
+      setUploadingFiles(false);
+      await fetchDocuments();
+    }
+  };
+
+  const handleUploadFiles = (event) => {
     const files = Array.from(event.target.files || []);
     event.target.value = '';
-    if (!files.length) return;
+    enqueueDocumentFiles(files);
+  };
 
+  const handleDocumentDrop = (event) => {
+    event.preventDefault();
+    setIsDocumentDragActive(false);
+    enqueueDocumentFiles(Array.from(event.dataTransfer.files || []));
+  };
+
+  const handleRetryUpload = async (item) => {
+    if (!item.file || uploadingFiles) return;
+    cancelledUploadsRef.current.delete(item.id);
     setUploadingFiles(true);
     setUploadError('');
     try {
       const conversationId = await ensureConversation();
-      let nextDocuments = [...attachedDocuments];
-      for (const file of files) {
-        const formData = new FormData();
-        formData.append('file', file);
-        const educationLevel = studentInfo?.education_level || 'School';
-        formData.append('education_level', educationLevel);
-        formData.append('subject', studentInfo?.favorite_subject || 'General');
-        if (educationLevel === 'Engineering') {
-          formData.append('class_grade', studentInfo?.academic_year || '');
-          formData.append('university', studentInfo?.university || '');
-          formData.append('scheme', studentInfo?.scheme || '');
-          formData.append('branch', studentInfo?.branch || '');
-          formData.append('academic_year', studentInfo?.academic_year || '');
-          formData.append('semester', studentInfo?.semester || '');
-        } else {
-          formData.append('class_grade', studentInfo?.target_class || 'Class 10');
-        }
-
-        const response = await documentsApi.upload(formData);
-        const uploaded = response.data;
-        const attachment = {
-          id: uploaded.id,
-          filename: uploaded.filename,
-          processing_status: uploaded.processing_status,
-          chunk_count: uploaded.chunk_count,
-        };
-        nextDocuments = [...nextDocuments.filter((document) => document.id !== attachment.id), attachment];
-        setDocuments((current) => [uploaded, ...current.filter((document) => document.id !== uploaded.id)]);
-        setAttachedDocuments(nextDocuments);
-        await updateAttachedDocuments(conversationId, nextDocuments);
-      }
-    } catch (error) {
-      console.error('Study material upload failed:', error);
-      setUploadError(error.response?.data?.detail || error.message || 'Upload failed. Please try again.');
+      const document = await uploadOneDocument(item, conversationId);
+      await attachCompletedDocuments(conversationId, [document]);
       await fetchDocuments();
+    } catch (error) {
+      console.error(`Study material retry failed for ${item.filename}:`, error);
+      updateUploadQueueItem(item.id, { status: 'failed', error: getUploadErrorMessage(error) });
     } finally {
       setUploadingFiles(false);
     }
+  };
+
+  const handleCancelUpload = async (item) => {
+    cancelledUploadsRef.current.add(item.id);
+    uploadControllersRef.current.get(item.id)?.abort();
+    updateUploadQueueItem(item.id, { status: 'failed', error: 'Upload canceled.' });
+    if (!item.documentId) return;
+    try {
+      await documentsApi.delete(item.documentId);
+      setDocuments((current) => current.filter((document) => document.id !== item.documentId));
+      const nextDocuments = attachedDocuments.filter((document) => document.id !== item.documentId);
+      setAttachedDocuments(nextDocuments);
+      if (currentConvId) await updateAttachedDocuments(currentConvId, nextDocuments);
+    } catch (error) {
+      console.error('Could not cancel document processing:', error);
+      updateUploadQueueItem(item.id, {
+        status: 'failed',
+        error: 'Upload stopped, but the server could not remove the saved copy. Remove it from Study materials.',
+      });
+    }
+  };
+
+  const handleDismissUpload = (uploadId) => {
+    setUploadQueue((current) => current.filter((item) => item.id !== uploadId));
+  };
+
+  const handleRemoveUploadedItem = async (item) => {
+    const document = documents.find((candidate) => candidate.id === item.documentId);
+    if (document) await handleDeleteDocument(document);
+    handleDismissUpload(item.id);
   };
 
   const handleSelectImage = (event) => {
@@ -490,7 +738,7 @@ export default function Chatbot({ studentInfo }) {
       }
     } catch (error) {
       console.error('Failed to delete study material:', error);
-      setUploadError(error.response?.data?.detail || 'Could not delete this PDF. Please try again.');
+      setUploadError(error.response?.data?.detail || 'Could not delete this study material. Please try again.');
     }
   };
 
@@ -532,11 +780,13 @@ export default function Chatbot({ studentInfo }) {
         attachedDocuments.forEach((document) => formData.append('document_ids', document.id));
         formData.append('response_style', selectedStyle);
         response = await fetch(`${import.meta.env.VITE_API_BASE_URL?.replace(/\/+$/, '') || '/api'}/chat/stream-image`, {
+          credentials: 'include',
           method: 'POST',
           body: formData,
         });
       } else {
         response = await fetch(`${import.meta.env.VITE_API_BASE_URL?.replace(/\/+$/, '') || '/api'}/chat/stream`, {
+          credentials: 'include',
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
@@ -764,15 +1014,26 @@ export default function Chatbot({ studentInfo }) {
                           type="checkbox"
                           checked={attachedDocuments.some((item) => item.id === document.id)}
                           onChange={() => handleToggleDocument(document)}
-                          disabled={uploadingFiles || loading}
+                          disabled={uploadingFiles || loading || document.processing_status !== 'completed'}
                           className="mt-0.5 accent-brand-600 cursor-pointer"
                           aria-label={`Use ${document.filename} in this chat`}
                         />
                         <span className="min-w-0 flex-1">
                           <span className="block truncate text-xs font-medium text-slate-700">{document.filename}</span>
                           <span className="block text-[10px] text-slate-400">
-                            {document.processing_status === 'needs_review' ? 'Text unavailable' : `${document.chunk_count || 0} indexed chunks`}
+                            {document.processing_status === 'waiting'
+                              ? 'Waiting to process'
+                              : document.processing_status === 'processing'
+                                ? 'Processing and indexing'
+                                : document.processing_status === 'failed'
+                                  ? 'Processing failed'
+                                  : document.processing_status === 'needs_review'
+                                    ? 'No searchable text'
+                                    : `${document.chunk_count || 0} indexed chunks`}
                           </span>
+                          {document.processing_error && (
+                            <span className="block text-[10px] text-rose-600">{document.processing_error}</span>
+                          )}
                         </span>
                         <button
                           type="button"
@@ -787,7 +1048,7 @@ export default function Chatbot({ studentInfo }) {
                       </div>
                     ))}
                   {documents.length === 0 && (
-                    <p className="p-3 text-center text-xs text-slate-400">Upload a PDF to add study material.</p>
+                    <p className="p-3 text-center text-xs text-slate-400">Upload a PDF, DOCX, or TXT to add study material.</p>
                   )}
                   {documents.length > 0 && documents.filter((document) => document.filename.toLowerCase().includes(documentSearch.toLowerCase())).length === 0 && (
                     <p className="p-3 text-center text-xs text-slate-400">No matching materials.</p>
@@ -968,7 +1229,156 @@ export default function Chatbot({ studentInfo }) {
         </div>
 
         {/* Bottom Input Area */}
-        <div className="p-3 sm:p-4 border-t border-slate-200/80 bg-gradient-to-b from-[#FAFAFA] to-[#F1F1F1]">
+        <div
+          className={`relative p-3 sm:p-4 border-t border-slate-200/80 bg-gradient-to-b from-[#FAFAFA] to-[#F1F1F1] ${
+            isDocumentDragActive ? 'ring-2 ring-inset ring-brand-400 bg-brand-50/70' : ''
+          }`}
+          onDragEnter={(event) => {
+            event.preventDefault();
+            setIsDocumentDragActive(true);
+          }}
+          onDragOver={(event) => event.preventDefault()}
+          onDragLeave={(event) => {
+            if (!event.currentTarget.contains(event.relatedTarget)) setIsDocumentDragActive(false);
+          }}
+          onDrop={handleDocumentDrop}
+        >
+          {isDocumentDragActive && (
+            <div className="pointer-events-none absolute inset-2 z-20 flex items-center justify-center rounded-xl border-2 border-dashed border-brand-500 bg-white/95 text-sm font-semibold text-brand-700">
+              <Paperclip className="mr-2 h-5 w-5" />
+              Drop PDF, DOCX, or TXT files to upload
+            </div>
+          )}
+          {uploadQueue.length > 0 && (
+            <div className="mb-3 max-h-56 space-y-2 overflow-y-auto rounded-xl border border-slate-200 bg-white p-3">
+              <div className="flex items-center justify-between">
+                <p className="text-xs font-semibold text-slate-700">Study material uploads</p>
+                <button
+                  type="button"
+                  onClick={() => setUploadQueue((current) => current.filter(
+                    (item) => ['waiting', 'uploading', 'processing'].includes(item.status),
+                  ))}
+                  className="text-[11px] font-medium text-slate-500 hover:text-slate-800"
+                  aria-label="Clear finished upload statuses"
+                >
+                  Clear finished
+                </button>
+              </div>
+              <div className="space-y-2" role="list" aria-label="Upload status by file">
+                {uploadQueue.map((item) => {
+                  const active = ['waiting', 'uploading', 'processing'].includes(item.status);
+                  const statusLabel = item.status.charAt(0).toUpperCase() + item.status.slice(1);
+                  return (
+                    <div
+                      key={item.id}
+                      role="listitem"
+                      className="flex items-start gap-2 rounded-lg border border-slate-100 bg-slate-50/70 p-2.5"
+                    >
+                      <span className="mt-0.5 shrink-0">
+                        {item.status === 'completed' ? (
+                          <Check className="h-4 w-4 text-emerald-600" />
+                        ) : item.status === 'failed' ? (
+                          <AlertCircle className="h-4 w-4 text-rose-600" />
+                        ) : item.status === 'waiting' ? (
+                          <FileCheck2 className="h-4 w-4 text-slate-400" />
+                        ) : (
+                          <LoaderCircle className="h-4 w-4 animate-spin text-brand-600" />
+                        )}
+                      </span>
+                      <div className="min-w-0 flex-1">
+                        <div className="flex flex-wrap items-baseline justify-between gap-x-2">
+                          <p className="truncate text-xs font-medium text-slate-800">{item.filename}</p>
+                          <span className={`text-[10px] font-semibold ${
+                            item.status === 'completed'
+                              ? 'text-emerald-700'
+                              : item.status === 'failed'
+                                ? 'text-rose-700'
+                                : 'text-brand-700'
+                          }`}>{statusLabel}</span>
+                        </div>
+                        {['uploading', 'processing'].includes(item.status) && (
+                          <div className="mt-1.5">
+                            <div
+                              className="h-1.5 overflow-hidden rounded-full bg-slate-200"
+                              role="progressbar"
+                              aria-label={`Upload progress for ${item.filename}`}
+                              aria-valuemin="0"
+                              aria-valuemax="100"
+                              aria-valuenow={item.progress}
+                            >
+                              <div
+                                className={`h-full rounded-full bg-brand-600 transition-all ${
+                                  item.status === 'processing' && item.progress === 100
+                                    ? 'animate-pulse'
+                                    : ''
+                                }`}
+                                style={{ width: `${item.progress}%` }}
+                              />
+                            </div>
+                            <p className="mt-1 text-[10px] text-slate-500">
+                              {item.status === 'processing'
+                                ? 'Uploaded · processing and indexing'
+                                : `${item.progress}% uploaded`}
+                            </p>
+                          </div>
+                        )}
+                        {item.error && (
+                          <p className={`mt-1 text-[10px] ${
+                            item.status === 'completed' ? 'text-amber-700' : 'text-rose-700'
+                          }`}>{item.error}</p>
+                        )}
+                      </div>
+                      <div className="flex shrink-0 items-center gap-1">
+                        {active && (
+                          <button
+                            type="button"
+                            onClick={() => handleCancelUpload(item)}
+                            className="rounded-md px-1.5 py-1 text-[10px] font-medium text-slate-500 hover:bg-rose-50 hover:text-rose-700"
+                            title={`Cancel ${item.filename}`}
+                            aria-label={`Cancel ${item.filename}`}
+                          >
+                            Cancel
+                          </button>
+                        )}
+                        {item.status === 'failed' && item.file && (
+                          <button
+                            type="button"
+                            onClick={() => handleRetryUpload(item)}
+                            disabled={uploadingFiles || !item.retryable}
+                            className="rounded-md px-1.5 py-1 text-[10px] font-semibold text-brand-700 hover:bg-brand-50 disabled:opacity-40"
+                          >
+                            Retry
+                          </button>
+                        )}
+                        {item.status === 'completed' && item.documentId && (
+                          <button
+                            type="button"
+                            onClick={() => handleRemoveUploadedItem(item)}
+                            className="rounded-md p-1 text-slate-400 hover:bg-rose-50 hover:text-rose-700"
+                            title={`Remove ${item.filename} from uploaded materials`}
+                            aria-label={`Remove ${item.filename} from uploaded materials`}
+                          >
+                            <Trash2 className="h-3.5 w-3.5" />
+                          </button>
+                        )}
+                        {!active && (
+                          <button
+                            type="button"
+                            onClick={() => handleDismissUpload(item.id)}
+                            className="rounded-md p-1 text-slate-400 hover:bg-slate-200 hover:text-slate-700"
+                            title={`Dismiss ${item.filename} status`}
+                            aria-label={`Dismiss ${item.filename} status`}
+                          >
+                            <X className="h-3.5 w-3.5" />
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          )}
           {attachedDocuments.length > 0 && (
             <div className="mb-3 flex flex-wrap gap-2">
               {attachedDocuments.map((document) => (
@@ -976,7 +1386,11 @@ export default function Chatbot({ studentInfo }) {
                   <FileCheck2 className="w-4 h-4 shrink-0 text-brand-600" />
                   <span className="max-w-[200px] truncate text-[11px] font-medium text-slate-700">{document.filename}</span>
                   <span className="text-[10px] text-slate-500">
-                    {document.processing_status === 'needs_review' ? 'Text unavailable' : 'Indexed'}
+                    {document.processing_status === 'completed'
+                      ? 'Indexed'
+                      : document.processing_status === 'failed'
+                        ? 'Processing failed'
+                        : 'Text unavailable'}
                   </span>
                   <button
                     type="button"
@@ -1010,7 +1424,7 @@ export default function Chatbot({ studentInfo }) {
           <input
             ref={fileInputRef}
             type="file"
-            accept=".pdf,application/pdf"
+            accept=".pdf,.docx,.txt,application/pdf,application/vnd.openxmlformats-officedocument.wordprocessingml.document,text/plain"
             multiple
             onChange={handleUploadFiles}
             className="hidden"
@@ -1074,13 +1488,16 @@ export default function Chatbot({ studentInfo }) {
                   type="button"
                   onClick={() => fileInputRef.current?.click()}
                   disabled={uploadingFiles || loading}
-                  title="Upload PDF study material"
-                  aria-label="Upload PDF study material"
+                  title={`Upload PDF, DOCX, or TXT study materials (max ${MAX_DOCUMENT_SIZE_MB}MB each)`}
+                  aria-label="Upload study materials"
                   className="inline-flex items-center gap-1.5 rounded-lg px-2 py-1 text-slate-500 hover:bg-brand-50 hover:text-brand-700 disabled:opacity-40"
                 >
                   {uploadingFiles ? <LoaderCircle className="w-4 h-4 animate-spin" /> : <Paperclip className="w-4 h-4" />}
-                  <span className="text-[11px]">{uploadingFiles ? 'Uploading...' : 'Upload PDF'}</span>
+                  <span className="text-[11px]">{uploadingFiles ? 'Uploading...' : 'Upload materials'}</span>
                 </button>
+                <span className="hidden text-[10px] text-slate-400 md:inline">
+                  PDF, DOCX, TXT · up to {MAX_DOCUMENT_SIZE_MB}MB
+                </span>
                 <button
                   type="button"
                   onClick={() => imageFileInputRef.current?.click()}

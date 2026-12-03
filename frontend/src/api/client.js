@@ -40,9 +40,12 @@ export const chatApi = {
 
 export const documentsApi = {
   list: () => api.get('/documents/'),
-  get: (id) => api.get(`/documents/${id}`),
-  upload: (formData) => api.post('/documents/upload', formData, {
+  get: (id, options = {}) => api.get(`/documents/${id}`, options),
+  upload: (formData, options = {}) => api.post('/documents/upload', formData, {
     headers: { 'Content-Type': 'multipart/form-data' },
+    onUploadProgress: options.onUploadProgress,
+    signal: options.signal,
+    timeout: options.timeout || 300000,
   }),
   delete: (id) => api.delete(`/documents/${id}`),
 };

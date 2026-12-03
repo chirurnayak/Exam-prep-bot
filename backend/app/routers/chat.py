@@ -94,6 +94,11 @@ def _replace_conversation_documents(
     if len(documents_by_id) != len(unique_ids):
         raise HTTPException(status_code=404, detail="One or more selected study materials were not found.")
     documents = [documents_by_id[document_id] for document_id in unique_ids]
+    if any(document.processing_status != "completed" for document in documents):
+        raise HTTPException(
+            status_code=409,
+            detail="Study materials must finish processing successfully before they can be used in chat.",
+        )
     conversation.documents = documents
     conversation.document = documents[0] if documents else None
     db.commit()
@@ -116,6 +121,8 @@ def _retrieve_document_context(message: str, documents):
     context_chunks = []
     sources = []
     for document in documents:
+        if document.processing_status != "completed":
+            continue
         chunks = rag_service.query_relevant_chunks(message, document_id=document.id, top_k=4)
         for chunk in chunks:
             context_chunks.append(chunk)

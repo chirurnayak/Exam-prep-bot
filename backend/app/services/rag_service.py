@@ -1,5 +1,6 @@
 import os
 import logging
+import threading
 
 os.environ["HF_HUB_OFFLINE"] = "1"
 os.environ["TRANSFORMERS_OFFLINE"] = "1"
@@ -49,16 +50,21 @@ class RAGService:
         return cls._instance
 
     def __init__(self):
-        # Do not block at import/module load time
-        pass
+        self._initialization_lock = threading.RLock()
 
     def _get_embedding_model(self):
-        if self._embedding_model is None:
-            try:
-                from sentence_transformers import SentenceTransformer
-                self._embedding_model = SentenceTransformer(EMBEDDING_MODEL_NAME, local_files_only=True)
-            except Exception as e:
-                logger.warning(f"Could not load local SentenceTransformer: {e}")
+        if self._embedding_model is not None:
+            return self._embedding_model
+        with self._initialization_lock:
+            if self._embedding_model is None:
+                try:
+                    from sentence_transformers import SentenceTransformer
+                    self._embedding_model = SentenceTransformer(
+                        EMBEDDING_MODEL_NAME,
+                        local_files_only=True,
+                    )
+                except Exception as e:
+                    logger.warning("Could not load local SentenceTransformer: %s", e)
         return self._embedding_model
 
     def _init_db(self):
@@ -68,33 +74,35 @@ class RAGService:
             return
         if self._collection is not None:
             return
-        try:
-            import chromadb
-            from chromadb.config import Settings
+        with self._initialization_lock:
+            if self._collection is not None:
+                return
+            try:
+                import chromadb
+                from chromadb.config import Settings
 
-            self._chroma_client = chromadb.PersistentClient(
-                path=str(CHROMADB_DIR),
-                settings=Settings(anonymized_telemetry=False)
-            )
+                self._chroma_client = chromadb.PersistentClient(
+                    path=str(CHROMADB_DIR),
+                    settings=Settings(anonymized_telemetry=False)
+                )
 
-            model = self._get_embedding_model()
-            if model is not None:
-                from chromadb.utils.embedding_functions import register_embedding_function
+                model = self._get_embedding_model()
+                if model is not None:
+                    from chromadb.utils.embedding_functions import register_embedding_function
 
-                register_embedding_function(LocalSTEmbeddingFunction)
-                emb_fn = LocalSTEmbeddingFunction(model)
-            else:
-                emb_fn = None
+                    register_embedding_function(LocalSTEmbeddingFunction)
+                    emb_fn = LocalSTEmbeddingFunction(model)
+                else:
+                    emb_fn = None
 
-            # Create or get collection with local embedding function to prevent external download
-            self._collection = self._chroma_client.get_or_create_collection(
-                name="exammate_study_materials",
-                metadata={"description": "Study materials and PDF chunks for ExamMate AI"},
-                embedding_function=emb_fn
-            )
-            logger.info("ChromaDB initialized successfully with local embeddings.")
-        except Exception as e:
-            logger.warning(f"Could not initialize ChromaDB: {e}. Graceful fallback will be used.")
+                self._collection = self._chroma_client.get_or_create_collection(
+                    name="exammate_study_materials",
+                    metadata={"description": "Study materials and PDF chunks for ExamMate AI"},
+                    embedding_function=emb_fn
+                )
+                logger.info("ChromaDB initialized successfully with local embeddings.")
+            except Exception as e:
+                logger.warning("Could not initialize ChromaDB: %s. SQLite retrieval remains available.", e)
 
     def add_document_chunks(self, document_id: int, filename: str, chunks: List[Dict[str, Any]]):
         """
@@ -103,6 +111,7 @@ class RAGService:
         """
         if not chunks:
             return
+        self._query_cache.clear()
 
         from app.database import SessionLocal, engine
         if engine.dialect.name == "postgresql":
@@ -113,27 +122,33 @@ class RAGService:
                 logger.warning("Local embedding model unavailable; Cloud SQL keyword fallback will be used.")
                 return
             try:
-                embeddings = model.encode(
-                    [chunk["content"] for chunk in chunks],
-                    normalize_embeddings=True,
-                ).tolist()
                 db = SessionLocal()
                 try:
-                    rows = (
-                        db.query(DocumentChunk)
-                        .filter_by(document_id=document_id)
-                        .all()
-                    )
-                    embeddings_by_index = {
-                        chunk["chunk_index"]: embedding
-                        for chunk, embedding in zip(chunks, embeddings)
-                    }
-                    for row in rows:
-                        row.embedding = embeddings_by_index.get(row.chunk_index)
-                    db.commit()
+                    batch_size = 64
+                    for start in range(0, len(chunks), batch_size):
+                        batch = chunks[start:start + batch_size]
+                        embeddings = model.encode(
+                            [chunk["content"] for chunk in batch],
+                            batch_size=32,
+                            normalize_embeddings=True,
+                        ).tolist()
+                        embeddings_by_index = {
+                            chunk["chunk_index"]: embedding
+                            for chunk, embedding in zip(batch, embeddings)
+                        }
+                        rows = (
+                            db.query(DocumentChunk)
+                            .filter(
+                                DocumentChunk.document_id == document_id,
+                                DocumentChunk.chunk_index.in_(embeddings_by_index),
+                            )
+                            .all()
+                        )
+                        for row in rows:
+                            row.embedding = embeddings_by_index[row.chunk_index]
+                        db.commit()
                 finally:
                     db.close()
-                self._query_cache.clear()
             except Exception:
                 logger.exception("Could not save study-material embeddings to Cloud SQL.")
             return
@@ -145,39 +160,50 @@ class RAGService:
             logger.warning("Vector collection not available, relying on SQLite chunks.")
             return
 
-        ids = [f"doc_{document_id}_chunk_{c['chunk_index']}" for c in chunks]
-        documents = [c["content"] for c in chunks]
-        metadatas = [{
-            "document_id": int(document_id),
-            "filename": str(filename),
-            "page_number": int(c["page_number"]),
-            "chunk_index": int(c["chunk_index"])
-        } for c in chunks]
-
-        # Check if we should compute custom embeddings or let chromadb handle it
         model = self._get_embedding_model()
-        if model is not None:
-            try:
-                embeddings = model.encode(documents).tolist()
+        batch_size = 64
+        try:
+            for start in range(0, len(chunks), batch_size):
+                batch = chunks[start:start + batch_size]
+                ids = [f"doc_{document_id}_chunk_{c['chunk_index']}" for c in batch]
+                documents = [c["content"] for c in batch]
+                metadatas = [{
+                    "document_id": int(document_id),
+                    "filename": str(filename),
+                    "page_number": int(c["page_number"]),
+                    "chunk_index": int(c["chunk_index"])
+                } for c in batch]
+                if model is None:
+                    self._collection.upsert(
+                        ids=ids,
+                        documents=documents,
+                        metadatas=metadatas,
+                    )
+                    continue
+                embeddings = model.encode(documents, batch_size=32).tolist()
                 self._collection.upsert(
                     ids=ids,
                     documents=documents,
                     metadatas=metadatas,
-                    embeddings=embeddings
+                    embeddings=embeddings,
                 )
-                return
-            except Exception as e:
-                logger.error(f"Error computing SentenceTransformer embeddings: {e}")
-
-        # ChromaDB default embedding fallback
-        try:
-            self._collection.upsert(
-                ids=ids,
-                documents=documents,
-                metadatas=metadatas
-            )
-        except Exception as e:
-            logger.error(f"Error adding chunks to ChromaDB: {e}")
+        except Exception:
+            logger.exception("Could not index study-material chunks in ChromaDB.")
+            try:
+                for start in range(0, len(chunks), batch_size):
+                    batch = chunks[start:start + batch_size]
+                    self._collection.upsert(
+                        ids=[f"doc_{document_id}_chunk_{c['chunk_index']}" for c in batch],
+                        documents=[c["content"] for c in batch],
+                        metadatas=[{
+                            "document_id": int(document_id),
+                            "filename": str(filename),
+                            "page_number": int(c["page_number"]),
+                            "chunk_index": int(c["chunk_index"]),
+                        } for c in batch],
+                    )
+            except Exception:
+                logger.exception("Could not add study-material chunks to ChromaDB.")
 
     def query_relevant_chunks(self, query: str, document_id: Optional[int] = None, top_k: int = 4) -> List[Dict[str, Any]]:
         """

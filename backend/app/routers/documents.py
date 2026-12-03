@@ -1,20 +1,58 @@
 import logging
+import mimetypes
+import threading
 import uuid
+from datetime import datetime, timedelta
 from pathlib import Path
-from fastapi import APIRouter, Depends, HTTPException, UploadFile, File, Form
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, UploadFile, File, Form
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 from sqlalchemy import desc
+from starlette.concurrency import run_in_threadpool
 from app.database import get_db
 from app.models import Document, DocumentChunk
 from app.models import User
 from app.config import MAX_FILE_SIZE_MB
-from app.services.pdf_service import PDFService
+from app.services.pdf_service import DocumentFileError, PDFService
 from app.services.rag_service import rag_service
 from app.services.document_storage import document_storage
 from app.security import get_current_user, owned_query
 
 router = APIRouter(prefix="/api/documents", tags=["Study Materials"])
 logger = logging.getLogger(__name__)
+_document_processing_slots = threading.BoundedSemaphore(2)
+_stale_processing_after = timedelta(minutes=15)
+
+
+def _document_processing_error(document: Document):
+    metadata = document.metadata_json or {}
+    return metadata.get("processing_error") if isinstance(metadata, dict) else None
+
+
+def _serialize_document(document: Document, *, duplicate: bool = False):
+    result = {
+        "id": document.id,
+        "filename": document.filename,
+        "file_size": document.file_size,
+        "page_count": document.page_count,
+        "chunk_count": document.chunk_count,
+        "subject": document.subject,
+        "class_grade": document.class_grade,
+        "education_level": document.education_level,
+        "university": document.university,
+        "scheme": document.scheme,
+        "branch": document.branch,
+        "academic_year": document.academic_year,
+        "semester": document.semester,
+        "document_type": document.document_type,
+        "module": document.module,
+        "processing_status": document.processing_status,
+        "processing_error": _document_processing_error(document),
+        "uploaded_at": document.uploaded_at,
+    }
+    if duplicate:
+        result["duplicate"] = True
+    return result
 
 @router.get("/")
 def list_documents(
@@ -47,28 +85,7 @@ def list_documents(
     if academic_year:
         query = query.filter(Document.academic_year == academic_year)
     docs = query.order_by(desc(Document.uploaded_at)).all()
-    return [
-        {
-            "id": d.id,
-            "filename": d.filename,
-            "file_size": d.file_size,
-            "page_count": d.page_count,
-            "chunk_count": d.chunk_count,
-            "subject": d.subject,
-            "class_grade": d.class_grade,
-            "education_level": d.education_level,
-            "university": d.university,
-            "scheme": d.scheme,
-            "branch": d.branch,
-            "academic_year": d.academic_year,
-            "semester": d.semester,
-            "document_type": d.document_type,
-            "module": d.module,
-            "processing_status": d.processing_status,
-            "uploaded_at": d.uploaded_at
-        }
-        for d in docs
-    ]
+    return [_serialize_document(document) for document in docs]
 
 @router.get("/subjects")
 def list_document_subjects(
@@ -131,6 +148,7 @@ def get_document_details(
         "document_type": doc.document_type,
         "module": doc.module,
         "processing_status": doc.processing_status,
+        "processing_error": _document_processing_error(doc),
         "uploaded_at": doc.uploaded_at,
         "chunks_preview": [
             {
@@ -143,8 +161,231 @@ def get_document_details(
         ]
     }
 
+def _mark_document_failed(
+    document_id: int,
+    message: str,
+    processing_started_at: datetime,
+) -> None:
+    from app.database import SessionLocal
+
+    db = SessionLocal()
+    try:
+        db.query(Document).filter(
+            Document.id == document_id,
+            Document.processing_status == "processing",
+            Document.processing_started_at == processing_started_at,
+        ).update(
+            {
+                Document.processing_status: "failed",
+                Document.processing_started_at: None,
+                Document.metadata_json: {"processing_error": message},
+            },
+            synchronize_session=False,
+        )
+        db.commit()
+    except Exception:
+        db.rollback()
+        logger.exception("Could not mark study material %s as failed.", document_id)
+    finally:
+        db.close()
+
+
+def process_document(document_id: int) -> None:
+    from app.database import SessionLocal
+
+    with _document_processing_slots:
+        processing_started_at = datetime.utcnow()
+        db = SessionLocal()
+        try:
+            claimed = (
+                db.query(Document)
+                .filter(
+                    Document.id == document_id,
+                    Document.processing_status == "waiting",
+                )
+                .update(
+                    {
+                        Document.processing_status: "processing",
+                        Document.processing_started_at: processing_started_at,
+                        Document.metadata_json: {},
+                    },
+                    synchronize_session=False,
+                )
+            )
+            db.commit()
+            if not claimed:
+                return
+            document = db.query(Document).filter(Document.id == document_id).first()
+            if not document:
+                return
+            stored_path = document.file_path
+            filename = document.filename
+            owner_id = document.owner_id
+        except Exception:
+            db.rollback()
+            logger.exception("Could not start processing study material %s.", document_id)
+            _mark_document_failed(
+                document_id,
+                "The server could not start processing this upload. Please retry it.",
+                processing_started_at,
+            )
+            return
+        finally:
+            db.close()
+
+        try:
+            with document_storage.local_document_file(stored_path) as local_path:
+                page_count, chunks_data, _ = PDFService.extract_document_text_and_chunks(
+                    local_path,
+                    filename,
+                )
+
+            if not chunks_data:
+                db = SessionLocal()
+                try:
+                    db.query(Document).filter(
+                        Document.id == document_id,
+                        Document.processing_status == "processing",
+                        Document.processing_started_at == processing_started_at,
+                    ).update(
+                        {
+                            Document.page_count: max(page_count, 1),
+                            Document.chunk_count: 0,
+                            Document.processing_status: "needs_review",
+                            Document.processing_started_at: None,
+                            Document.metadata_json: {
+                                "processing_error": (
+                                    "No selectable text was found. Scanned documents need OCR "
+                                    "before the chatbot can use them."
+                                )
+                            },
+                        },
+                        synchronize_session=False,
+                    )
+                    db.commit()
+                finally:
+                    db.close()
+                return
+
+            db = SessionLocal()
+            try:
+                document = db.query(Document).filter(Document.id == document_id).first()
+                if (
+                    not document
+                    or document.processing_status != "processing"
+                    or document.processing_started_at != processing_started_at
+                ):
+                    return
+                db.query(DocumentChunk).filter(
+                    DocumentChunk.document_id == document_id
+                ).delete(synchronize_session=False)
+                db.add_all(
+                    DocumentChunk(
+                        document_id=document_id,
+                        owner_id=owner_id,
+                        chunk_index=chunk["chunk_index"],
+                        page_number=chunk["page_number"],
+                        content=chunk["content"],
+                    )
+                    for chunk in chunks_data
+                )
+                document.page_count = page_count
+                document.chunk_count = len(chunks_data)
+                db.commit()
+            finally:
+                db.close()
+
+            rag_service.add_document_chunks(
+                document_id=document_id,
+                filename=filename,
+                chunks=chunks_data,
+            )
+
+            db = SessionLocal()
+            try:
+                document = db.query(Document).filter(Document.id == document_id).first()
+                if (
+                    document
+                    and document.processing_status == "processing"
+                    and document.processing_started_at == processing_started_at
+                ):
+                    document.processing_status = "completed"
+                    document.processing_started_at = None
+                    document.metadata_json = {}
+                    db.commit()
+            finally:
+                db.close()
+        except DocumentFileError as exc:
+            logger.info("Study material %s could not be processed: %s", document_id, exc)
+            _mark_document_failed(document_id, exc.detail, processing_started_at)
+        except Exception:
+            logger.exception("Study material processing failed for document %s.", document_id)
+            _mark_document_failed(
+                document_id,
+                "The server could not process this document. Check that it is readable, then retry.",
+                processing_started_at,
+            )
+
+
+def _reuse_existing_document(
+    document: Document,
+    db: Session,
+    background_tasks: BackgroundTasks,
+):
+    should_process = False
+    if document.processing_status == "failed":
+        document.processing_status = "waiting"
+        document.processing_started_at = None
+        document.metadata_json = {}
+        db.commit()
+        should_process = True
+    elif document.processing_status == "waiting":
+        should_process = True
+    elif document.processing_status == "processing":
+        started_at = document.processing_started_at
+        cutoff = datetime.utcnow() - _stale_processing_after
+        is_stale = (
+            started_at <= cutoff
+            if started_at
+            else document.uploaded_at <= cutoff
+        )
+        if is_stale:
+            stale_query = db.query(Document).filter(
+                Document.id == document.id,
+                Document.processing_status == "processing",
+            )
+            if started_at:
+                stale_query = stale_query.filter(
+                    Document.processing_started_at == started_at
+                )
+            else:
+                stale_query = stale_query.filter(
+                    Document.processing_started_at.is_(None),
+                    Document.uploaded_at == document.uploaded_at,
+                )
+            requeued = stale_query.update(
+                {
+                    Document.processing_status: "waiting",
+                    Document.processing_started_at: None,
+                    Document.metadata_json: {},
+                },
+                synchronize_session=False,
+            )
+            if requeued:
+                db.commit()
+                db.refresh(document)
+                should_process = True
+    if should_process:
+        background_tasks.add_task(process_document, document.id)
+    return {
+        **_serialize_document(document, duplicate=True),
+        "message": "This study material already exists in your library.",
+    }
+
+
 @router.post("/upload")
 async def upload_document(
+    background_tasks: BackgroundTasks,
     file: UploadFile = File(...),
     subject: str = Form("Science"),
     class_grade: str = Form("Class 10"),
@@ -176,36 +417,51 @@ async def upload_document(
         if class_grade not in {f"Class {grade}" for grade in range(6, 13)}:
             raise HTTPException(status_code=422, detail="School materials must use an NCERT class from 6 to 12.")
 
-    if not file.filename or not file.filename.lower().endswith(".pdf"):
-        raise HTTPException(status_code=400, detail="Only PDF files are supported.")
+    if not file.filename:
+        raise HTTPException(status_code=400, detail="Choose a study material to upload.")
+    clean_filename = Path(file.filename.replace("\\", "/")).name[:255]
+    if not clean_filename:
+        raise HTTPException(status_code=400, detail="The uploaded filename is invalid.")
+    if file.size is not None and file.size > MAX_FILE_SIZE_MB * 1024 * 1024:
+        raise HTTPException(
+            status_code=413,
+            detail=f"File exceeds the {MAX_FILE_SIZE_MB}MB upload limit.",
+        )
 
-    # Generate a unique local filename or Cloud Storage object name.
-    clean_filename = Path(file.filename).name
-    unique_name = f"{uuid.uuid4().hex[:8]}_{clean_filename}"
+    staged_upload = None
     stored_path = None
     try:
-        pdf_data = await file.read(MAX_FILE_SIZE_MB * 1024 * 1024 + 1)
-        file_size = len(pdf_data)
-        if file_size > MAX_FILE_SIZE_MB * 1024 * 1024:
-            raise HTTPException(
-                status_code=400,
-                detail=f"File size exceeds maximum allowed limit of {MAX_FILE_SIZE_MB}MB.",
+        try:
+            staged_upload = await run_in_threadpool(
+                PDFService.stage_upload,
+                file.file,
+                clean_filename,
+                file.content_type or "",
+                document_storage.staging_directory,
             )
-        page_count, chunks_data, _ = PDFService.extract_text_and_chunks_from_bytes(pdf_data)
+        except DocumentFileError as exc:
+            raise HTTPException(status_code=exc.status_code, detail=exc.detail) from exc
 
-        if not chunks_data:
-            # File might be scanned or image-only
-            # Still record document with notice
-            page_count = max(page_count, 1)
+        existing = owned_query(db, Document, user).filter(
+            Document.content_hash == staged_upload.content_hash
+        ).first()
+        if existing:
+            return _reuse_existing_document(existing, db, background_tasks)
 
-        stored_path = document_storage.save_pdf(unique_name, pdf_data)
-        doc_record = Document(
+        content_type = mimetypes.guess_type(clean_filename)[0] or "application/octet-stream"
+        stored_name = f"{uuid.uuid4().hex}{staged_upload.extension}"
+        stored_path = await run_in_threadpool(
+            document_storage.save_document_from_file,
+            stored_name,
+            staged_upload.file_path,
+            content_type,
+        )
+        document = Document(
             filename=clean_filename,
             owner_id=user.id,
             file_path=stored_path,
-            file_size=file_size,
-            page_count=page_count,
-            chunk_count=len(chunks_data),
+            file_size=staged_upload.file_size,
+            content_hash=staged_upload.content_hash,
             subject=subject,
             class_grade=class_grade,
             education_level=education_level,
@@ -216,77 +472,53 @@ async def upload_document(
             semester=semester,
             document_type=document_type,
             module=module,
-            processing_status="completed" if chunks_data else "needs_review"
+            processing_status="waiting",
+            metadata_json={},
         )
-        db.add(doc_record)
-        db.flush()
+        db.add(document)
+        try:
+            db.commit()
+        except IntegrityError:
+            db.rollback()
+            duplicate = owned_query(db, Document, user).filter(
+                Document.content_hash == staged_upload.content_hash
+            ).first()
+            if duplicate:
+                await run_in_threadpool(document_storage.delete_pdf, stored_path)
+                stored_path = None
+                return _reuse_existing_document(duplicate, db, background_tasks)
+            raise
 
-        db_chunks = []
-        for c in chunks_data:
-            db_chunks.append(DocumentChunk(
-                document_id=doc_record.id,
-                owner_id=user.id,
-                chunk_index=c["chunk_index"],
-                page_number=c["page_number"],
-                content=c["content"]
-            ))
-        if db_chunks:
-            db.add_all(db_chunks)
-        db.commit()
-        db.refresh(doc_record)
-
-        # Embed and index into the configured vector store.
-        if chunks_data:
-            rag_service.add_document_chunks(
-                document_id=doc_record.id,
-                filename=clean_filename,
-                chunks=chunks_data
-            )
-
+        db.refresh(document)
+        background_tasks.add_task(process_document, document.id)
         return {
-            "id": doc_record.id,
-            "filename": doc_record.filename,
-            "file_size": doc_record.file_size,
-            "page_count": doc_record.page_count,
-            "chunk_count": doc_record.chunk_count,
-            "subject": doc_record.subject,
-            "class_grade": doc_record.class_grade,
-            "education_level": doc_record.education_level,
-            "university": doc_record.university,
-            "scheme": doc_record.scheme,
-            "branch": doc_record.branch,
-            "academic_year": doc_record.academic_year,
-            "semester": doc_record.semester,
-            "document_type": doc_record.document_type,
-            "module": doc_record.module,
-            "processing_status": doc_record.processing_status,
-            "message": f"Successfully processed {page_count} pages and created {len(chunks_data)} knowledge chunks."
+            **_serialize_document(document),
+            "message": "Upload received. Processing and indexing has started.",
         }
-
     except HTTPException:
         db.rollback()
         if stored_path:
             try:
-                document_storage.delete_pdf(stored_path)
+                await run_in_threadpool(document_storage.delete_pdf, stored_path)
             except Exception:
-                logger.exception("Could not remove a partially saved study PDF.")
+                logger.exception("Could not remove a partially saved study material.")
         raise
-    except ValueError as e:
+    except Exception as exc:
         db.rollback()
         if stored_path:
             try:
-                document_storage.delete_pdf(stored_path)
+                await run_in_threadpool(document_storage.delete_pdf, stored_path)
             except Exception:
-                logger.exception("Could not remove a partially saved study PDF.")
-        raise HTTPException(status_code=400, detail=str(e))
-    except Exception as e:
-        db.rollback()
-        if stored_path:
-            try:
-                document_storage.delete_pdf(stored_path)
-            except Exception:
-                logger.exception("Could not remove a partially saved study PDF.")
-        raise HTTPException(status_code=500, detail=f"Failed to process PDF: {str(e)}")
+                logger.exception("Could not remove a partially saved study material.")
+        logger.exception("Could not accept study material upload.")
+        raise HTTPException(
+            status_code=500,
+            detail="The server could not save this study material. Please retry the upload.",
+        ) from exc
+    finally:
+        if staged_upload:
+            staged_upload.file_path.unlink(missing_ok=True)
+        await file.close()
 
 @router.delete("/{document_id}")
 def delete_document(

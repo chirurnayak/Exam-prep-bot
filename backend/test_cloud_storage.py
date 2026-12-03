@@ -132,11 +132,11 @@ class DocumentUploadApiTests(unittest.IsolatedAsyncioTestCase):
 
         with (
             patch(
-                "app.routers.documents.document_storage.save_pdf",
+                "app.routers.documents.document_storage.save_document_from_file",
                 return_value="gs://exam-pdfs/paper.pdf",
-            ) as save_pdf,
+            ) as save_document,
             patch("app.routers.documents.document_storage.delete_pdf") as delete_pdf,
-            patch("app.routers.documents.rag_service.add_document_chunks") as add_chunks,
+            patch("app.routers.documents.process_document") as process_document,
             patch("app.routers.documents.rag_service.delete_document_chunks"),
         ):
             uploaded = await self.client.post(
@@ -144,9 +144,9 @@ class DocumentUploadApiTests(unittest.IsolatedAsyncioTestCase):
                 files={"file": ("paper.pdf", pdf_data, "application/pdf")},
             )
             self.assertEqual(uploaded.status_code, 200, uploaded.text)
-            self.assertGreater(uploaded.json()["chunk_count"], 0)
-            save_pdf.assert_called_once()
-            add_chunks.assert_called_once()
+            self.assertEqual(uploaded.json()["processing_status"], "waiting")
+            save_document.assert_called_once()
+            process_document.assert_called_once_with(uploaded.json()["id"])
 
             deleted = await self.client.delete(f"/api/documents/{uploaded.json()['id']}")
 
