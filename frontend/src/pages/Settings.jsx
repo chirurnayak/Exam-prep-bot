@@ -113,6 +113,9 @@ export default function Settings({ onUpdateStudentInfo, geminiStatus, onGeminiSt
     }
   };
 
+  const currentGeminiStatus = testResult || geminiStatus;
+  const geminiChecking = currentGeminiStatus?.checking || currentGeminiStatus?.connected == null;
+
   return (
     <div className="space-y-6 max-w-4xl mx-auto">
       {/* Header */}
@@ -272,14 +275,18 @@ export default function Settings({ onUpdateStudentInfo, geminiStatus, onGeminiSt
 
           <div className="flex flex-wrap items-center gap-3">
             <span className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-semibold ${
-              (testResult || geminiStatus)?.connected
+              currentGeminiStatus?.connected
                 ? 'bg-emerald-50 text-emerald-700'
-                : 'bg-rose-50 text-rose-700'
+                : geminiChecking
+                  ? 'bg-slate-50 text-slate-600'
+                  : 'bg-rose-50 text-rose-700'
             }`}>
-              {(testResult || geminiStatus)?.connected
+              {geminiChecking
+                ? <RefreshCw className="w-3.5 h-3.5 animate-spin" />
+                : currentGeminiStatus?.connected
                 ? <CheckCircle2 className="w-3.5 h-3.5" />
                 : <AlertCircle className="w-3.5 h-3.5" />}
-              API status: {(testResult || geminiStatus)?.connected ? 'Connected' : 'Disconnected'}
+              API status: {geminiChecking ? 'Checking...' : currentGeminiStatus?.connected ? 'Connected' : 'Disconnected'}
             </span>
             <button
               type="button"
@@ -292,24 +299,32 @@ export default function Settings({ onUpdateStudentInfo, geminiStatus, onGeminiSt
             </button>
           </div>
 
-          {(testResult || geminiStatus)?.message && (
+          {currentGeminiStatus?.message && (
             <div
               className={`p-3 rounded-xl text-xs flex items-start gap-2.5 ${
-                (testResult || geminiStatus).connected
+                currentGeminiStatus.connected
                   ? 'bg-emerald-50 text-emerald-800 border border-emerald-200'
-                  : 'bg-rose-50 text-rose-800 border border-rose-200'
+                  : geminiChecking
+                    ? 'bg-slate-50 text-slate-700 border border-slate-200'
+                    : 'bg-rose-50 text-rose-800 border border-rose-200'
               }`}
             >
-              {(testResult || geminiStatus).connected ? (
+              {geminiChecking ? (
+                <RefreshCw className="w-4 h-4 text-slate-500 shrink-0 mt-0.5 animate-spin" />
+              ) : currentGeminiStatus.connected ? (
                 <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0 mt-0.5" />
               ) : (
                 <AlertCircle className="w-4 h-4 text-rose-600 shrink-0 mt-0.5" />
               )}
               <div>
                 <strong className="font-semibold block">
-                  {(testResult || geminiStatus).connected ? 'Gemini connection successful' : 'Gemini connection unavailable'}
+                  {geminiChecking
+                    ? 'Checking Gemini connection'
+                    : currentGeminiStatus.connected
+                      ? 'Gemini connection successful'
+                      : 'Gemini connection unavailable'}
                 </strong>
-                <p className="mt-0.5 leading-relaxed">{(testResult || geminiStatus).message}</p>
+                <p className="mt-0.5 leading-relaxed">{currentGeminiStatus.message}</p>
               </div>
             </div>
           )}

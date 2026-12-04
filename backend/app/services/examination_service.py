@@ -39,7 +39,12 @@ class ExaminationService:
             logger.warning("Gemini returned invalid examination JSON (%s).", type(exc).__name__)
             raise ValueError("The AI returned an invalid question set. Please try again.") from exc
 
-        questions = response.get("questions") if isinstance(response, dict) else None
+        if isinstance(response, list):
+            questions = response
+        elif isinstance(response, dict):
+            questions = response.get("questions")
+        else:
+            questions = None
         if not isinstance(questions, list) or not questions:
             raise ValueError("No readable questions were found. Upload a clearer paper or add a topic.")
         return [ExaminationService._normalize_question(question) for question in questions]

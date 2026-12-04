@@ -19,6 +19,17 @@ import { dashboardApi } from '../api/client';
 import MarkdownRenderer from '../components/MarkdownRenderer';
 
 export default function Dashboard({ studentInfo, geminiStatus }) {
+  const geminiChecking = geminiStatus?.checking || geminiStatus?.connected == null;
+  const geminiStatusColor = geminiStatus?.connected
+    ? 'bg-emerald-100 text-emerald-700'
+    : geminiChecking
+      ? 'bg-slate-100 text-slate-600'
+      : 'bg-[#F8DADA] text-[#B93832]';
+  const geminiBadgeColor = geminiStatus?.connected
+    ? 'bg-emerald-200 text-emerald-800'
+    : geminiChecking
+      ? 'bg-slate-200 text-slate-700'
+      : 'bg-[#F8DADA] text-[#B93832]';
   const navigate = useNavigate();
   const [stats, setStats] = useState(null);
   const [loading, setLoading] = useState(true);
@@ -173,9 +184,7 @@ export default function Dashboard({ studentInfo, geminiStatus }) {
       <div className="premium-panel premium-card-hover p-4 sm:p-5 rounded-2xl">
         <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
           <div className="flex items-start gap-3">
-            <div className={`premium-icon p-3 rounded-xl ${
-              geminiStatus?.connected ? 'bg-emerald-100 text-emerald-700' : 'bg-[#F8DADA] text-[#B93832]'
-            }`}>
+            <div className={`premium-icon p-3 rounded-xl ${geminiStatusColor}`}>
               <Cpu className="w-6 h-6" />
             </div>
             <div>
@@ -183,10 +192,8 @@ export default function Dashboard({ studentInfo, geminiStatus }) {
                 <h4 className="text-sm font-bold text-slate-900">
                   Gemini AI Mode
                 </h4>
-                <span className={`px-2 py-0.5 rounded-full text-[10px] font-semibold ${
-                  geminiStatus?.connected ? 'bg-emerald-200 text-emerald-800' : 'bg-[#F8DADA] text-[#B93832]'
-                }`}>
-                  {geminiStatus?.connected ? 'Connected' : 'Disconnected'}
+                <span className={`px-2 py-0.5 rounded-full text-[10px] font-semibold ${geminiBadgeColor}`}>
+                  {geminiChecking ? 'Checking...' : geminiStatus?.connected ? 'Connected' : 'Disconnected'}
                 </span>
               </div>
               <p className="text-xs text-slate-600 mt-1">

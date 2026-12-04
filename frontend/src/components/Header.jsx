@@ -4,6 +4,7 @@ import { Menu, Cpu, CheckCircle2, AlertCircle, RefreshCw, ChevronDown, LogOut, U
 export default function Header({ title, subtitle, onToggleMobile, geminiStatus, onRefreshStatus, user, onSignOut }) {
   const [profileOpen, setProfileOpen] = useState(false);
   const isConnected = geminiStatus?.connected;
+  const isChecking = geminiStatus?.checking || isConnected == null;
 
   return (
     <header className="h-16 bg-white/90 backdrop-blur-md border-b border-[#D6D6D6] px-4 sm:px-8 flex items-center justify-between sticky top-0 z-30">
@@ -27,22 +28,28 @@ export default function Header({ title, subtitle, onToggleMobile, geminiStatus, 
           className={`flex items-center gap-2 px-3 py-1.5 rounded-full text-xs font-medium border transition-all ${
             isConnected
               ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
-              : 'bg-light-gold text-deep-teal border-champagne'
+              : isChecking
+                ? 'bg-slate-50 text-slate-600 border-slate-200'
+                : 'bg-light-gold text-deep-teal border-champagne'
           }`}
           title={geminiStatus?.message || 'Gemini API connection status'}
         >
           <Cpu className="w-3.5 h-3.5" />
           <span className="hidden md:inline">
-            {isConnected ? (
+            {isChecking ? (
+              'Checking Gemini connection...'
+            ) : isConnected ? (
               <>Gemini AI Mode <strong className="font-semibold">Connected</strong></>
             ) : (
               'Gemini AI Disconnected'
             )}
           </span>
           <span className="md:hidden">
-            {isConnected ? 'Gemini Connected' : 'Gemini Disconnected'}
+            {isChecking ? 'Checking Gemini...' : isConnected ? 'Gemini Connected' : 'Gemini Disconnected'}
           </span>
-          {isConnected ? (
+          {isChecking ? (
+            <RefreshCw className="w-3.5 h-3.5 animate-spin" />
+          ) : isConnected ? (
             <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600" />
           ) : (
             <AlertCircle className="w-3.5 h-3.5 text-deep-teal" />

@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef, useCallback } from 'react';
 import { BrowserRouter as Router, Routes, Route, Navigate, useLocation } from 'react-router-dom';
 import Sidebar from './components/Sidebar';
 import Header from './components/Header';
@@ -15,6 +15,13 @@ function AppContent() {
   const location = useLocation();
   const [mobileOpen, setMobileOpen] = useState(false);
   const [auth, setAuth] = useState({ loading: true, user: null, error: '' });
+  const [geminiStatus, setGeminiStatus] = useState({
+    connected: null,
+    checking: true,
+    message: 'Checking Gemini API connection...',
+  });
+  const geminiStatusCheckedAt = useRef(0);
+  const geminiStatusRequest = useRef(null);
   const [signOutError, setSignOutError] = useState('');
   const [authNotice, setAuthNotice] = useState('');
   const [studentInfo, setStudentInfo] = useState({
@@ -29,11 +36,6 @@ function AppContent() {
     semester: '',
     subjects: [],
   });
-  const [geminiStatus, setGeminiStatus] = useState({
-    connected: false,
-    message: 'Use Settings to check the Gemini API connection.',
-  });
-
   const fetchGlobalSettings = async () => {
     try {
       const settings = await settingsApi.get();
@@ -54,18 +56,30 @@ function AppContent() {
     }
   };
 
-  const refreshGeminiStatus = async () => {
-    try {
-      const connection = await settingsApi.testGemini();
-      setGeminiStatus(connection.data);
-    } catch (err) {
-      console.error(err);
-      setGeminiStatus({
-        connected: false,
-        message: err.response?.data?.detail || 'Could not check the Gemini API connection.',
+  const refreshGeminiStatus = useCallback(async () => {
+    if (geminiStatusRequest.current) return geminiStatusRequest.current;
+
+    setGeminiStatus((status) => ({ ...status, checking: true }));
+    const request = settingsApi.testGemini()
+      .then((connection) => {
+        geminiStatusCheckedAt.current = Date.now();
+        setGeminiStatus({ ...connection.data, checking: false });
+      })
+      .catch((err) => {
+        console.error(err);
+        geminiStatusCheckedAt.current = Date.now();
+        setGeminiStatus({
+          connected: false,
+          checking: false,
+          message: err.response?.data?.detail || 'Could not check the Gemini API connection.',
+        });
+      })
+      .finally(() => {
+        geminiStatusRequest.current = null;
       });
-    }
-  };
+    geminiStatusRequest.current = request;
+    return request;
+  }, []);
 
   useEffect(() => {
     authApi.me()
@@ -85,6 +99,30 @@ function AppContent() {
         }
       });
   }, []);
+
+  useEffect(() => {
+    if (!auth.user) return undefined;
+
+    const refreshIfStale = () => {
+      if (
+        document.visibilityState === 'visible'
+        && Date.now() - geminiStatusCheckedAt.current >= 60000
+      ) {
+        refreshGeminiStatus();
+      }
+    };
+    const refreshOnReconnect = () => refreshGeminiStatus();
+
+    refreshGeminiStatus();
+    window.addEventListener('focus', refreshIfStale);
+    window.addEventListener('online', refreshOnReconnect);
+    document.addEventListener('visibilitychange', refreshIfStale);
+    return () => {
+      window.removeEventListener('focus', refreshIfStale);
+      window.removeEventListener('online', refreshOnReconnect);
+      document.removeEventListener('visibilitychange', refreshIfStale);
+    };
+  }, [auth.user, refreshGeminiStatus]);
 
   useEffect(() => {
     if (!authNotice) return undefined;

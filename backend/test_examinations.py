@@ -44,6 +44,23 @@ MCQ_QUESTIONS = {
 
 
 class ExaminationApiTests(unittest.IsolatedAsyncioTestCase):
+    def test_exam_parser_accepts_json_array_responses(self):
+        response = json.dumps([
+            {
+                "question_text": "Which process changes liquid water into vapor?",
+                "question_type": "mcq",
+                "options": ["Evaporation", "Condensation", "Precipitation", "Collection"],
+                "correct_answer": "Evaporation",
+                "explanation": "Evaporation changes liquid water into vapor.",
+                "marks": 1,
+            }
+        ])
+
+        questions = examination_service._parse_questions(response)
+
+        self.assertEqual(len(questions), 1)
+        self.assertEqual(questions[0]["correct_answer"], "Evaporation")
+
     async def asyncSetUp(self):
         with _auth_attempt_lock:
             _auth_attempts.clear()
