@@ -11,6 +11,7 @@ from sqlalchemy.orm import Session
 
 from app.config import SESSION_COOKIE_NAME
 from app.config import (
+    DEV_AI_TEST_MODE,
     GEMINI_DAILY_LIMIT_GLOBAL,
     GEMINI_DAILY_LIMIT_PER_USER,
 )
@@ -84,7 +85,7 @@ def consume_ai_usage(db: Session, user_id: int) -> None:
         )
         user_requests = user_count.request_count if user_count else 0
         global_requests = global_count.request_count if global_count else 0
-        if user_requests >= GEMINI_DAILY_LIMIT_PER_USER:
+        if user_requests >= GEMINI_DAILY_LIMIT_PER_USER and not DEV_AI_TEST_MODE:
             raise HTTPException(
                 status_code=status.HTTP_429_TOO_MANY_REQUESTS,
                 detail="Your daily AI request limit has been reached. Try again tomorrow.",

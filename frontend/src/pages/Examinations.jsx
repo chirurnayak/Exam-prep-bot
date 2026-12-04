@@ -86,6 +86,7 @@ export default function Examinations({ studentInfo }) {
   const [historyLoading, setHistoryLoading] = useState(false);
   const [selectedDocumentIds, setSelectedDocumentIds] = useState([]);
   const [sourceFiles, setSourceFiles] = useState([]);
+  const [sourceFileStatus, setSourceFileStatus] = useState('');
   const [sourcePreview, setSourcePreview] = useState(null);
   const [previewingSources, setPreviewingSources] = useState(false);
   const [creating, setCreating] = useState(false);
@@ -299,6 +300,7 @@ export default function Examinations({ studentInfo }) {
     setPreviewingSources(true);
     setError('');
     setSourcePreview(null);
+    setSourceFileStatus('Processing selected sources…');
     try {
       const formData = new FormData();
       sourceFiles.forEach((file) => formData.append('files', file));
@@ -307,11 +309,14 @@ export default function Examinations({ studentInfo }) {
       setSourcePreview(response.data);
       if (!response.data.question_count) {
         setError(response.data.message || 'No readable questions were extracted.');
+        setSourceFileStatus('Processing complete: no questions identified');
       } else {
         setSuccessMessage(`Found ${response.data.question_count} readable question(s) across the selected sources.`);
+        setSourceFileStatus(`Processing complete: ${response.data.question_count} question(s) extracted`);
       }
     } catch (previewError) {
       setError(errorMessage(previewError, 'Could not read the selected question-paper source.'));
+      setSourceFileStatus('Processing failed');
     } finally {
       setPreviewingSources(false);
     }
@@ -338,8 +343,40 @@ export default function Examinations({ studentInfo }) {
 
   const removeSourceFile = (fileIndex) => {
     setSourceFiles((current) => current.filter((_, index) => index !== fileIndex));
+    setSourceFileStatus('');
     setSourcePreview(null);
     setSuccessMessage('');
+  };
+
+  const addSourceFiles = (fileList) => {
+    const allowedExtensions = /\.(pdf|jpg|jpeg|png)$/i;
+    const maxBytes = 25 * 1024 * 1024;
+    const accepted = [];
+    const rejected = [];
+    Array.from(fileList || []).forEach((file) => {
+      if (!allowedExtensions.test(file.name)) {
+        rejected.push(`${file.name}: unsupported file type`);
+      } else if (file.size > maxBytes) {
+        rejected.push(`${file.name}: exceeds the 25MB limit`);
+      } else {
+        accepted.push(file);
+      }
+    });
+    setSourceFiles((current) => {
+      const existing = new Set(current.map((file) => `${file.name}:${file.size}:${file.lastModified}`));
+      return [
+        ...current,
+        ...accepted.filter((file) => !existing.has(`${file.name}:${file.size}:${file.lastModified}`)),
+      ];
+    });
+    setSourcePreview(null);
+    setSuccessMessage('');
+    setSourceFileStatus(rejected.length
+      ? `${rejected.join('; ')}`
+      : accepted.length
+        ? `${accepted.length} file(s) ready to process`
+        : 'No new files selected');
+    if (rejected.length) setError(rejected.join('; '));
   };
 
   const createExam = async (event) => {
@@ -688,7 +725,15 @@ export default function Examinations({ studentInfo }) {
                       <input type="checkbox" checked={selectedDocumentIds.includes(document.id)} onChange={() => toggleSourceDocument(document.id)} className="accent-[#B93832]" />
                       <FileText className="h-4 w-4 shrink-0 text-[#B93832]" />
                       <span className="min-w-0 flex-1 truncate font-medium text-slate-700">{document.filename}</span>
-                      <span className="shrink-0 text-[10px] text-slate-400">{document.chunk_count || 0} text chunks</span>
+                      <span className="shrink-0 text-[10px] text-slate-400">
+                        {document.processing_status === 'failed'
+                          ? 'Processing failed'
+                          : document.processing_status === 'processing' || document.processing_status === 'waiting'
+                            ? 'Processing…'
+                            : document.processing_status === 'needs_review'
+                              ? 'Needs review'
+                              : `${document.chunk_count || 0} text chunks`}
+                      </span>
                     </label>
                   ))}
                   {!documents.length && <p className="px-3 py-4 text-center text-xs text-slate-400">No stored documents yet. Upload a source paper below.</p>}
@@ -697,12 +742,10 @@ export default function Examinations({ studentInfo }) {
                   <input
                     ref={fileInputRef}
                     type="file"
-                    accept=".pdf,.png,.jpg,.jpeg,.webp,application/pdf,image/png,image/jpeg,image/webp"
+                    accept=".pdf,.png,.jpg,.jpeg,application/pdf,image/png,image/jpeg"
                     multiple
                     onChange={(event) => {
-                      setSourceFiles(Array.from(event.target.files || []));
-                      setSourcePreview(null);
-                      setSuccessMessage('');
+                      addSourceFiles(event.target.files);
                       event.target.value = '';
                     }}
                     className="hidden"
@@ -730,10 +773,18 @@ export default function Examinations({ studentInfo }) {
                     </button>
                   )}
                 </div>
+                {sourceFileStatus && (
+                  <p className="mt-2 text-[11px] text-slate-500">{sourceFileStatus}</p>
+                )}
                 {sourceMode !== 'ai_only' && sourcePreview && (
                   <div className="mt-3 rounded-xl border border-slate-200 bg-white p-3">
                     <p className="text-xs font-semibold text-slate-800">
                       {sourcePreview.question_count} question(s) extracted for review
+                    </p>
+                    <p className="mt-1 text-[11px] text-slate-500">
+                      {extractedQuestions.filter((question) => question.question_type === 'mcq').length} MCQ · {' '}
+                      {extractedQuestions.filter((question) => question.question_type === 'short_answer').length} short · {' '}
+                      {extractedQuestions.filter((question) => question.question_type === 'long_answer').length} long
                     </p>
                     <ul className="mt-2 max-h-40 space-y-2 overflow-y-auto text-[11px] text-slate-600">
                       {sourcePreview.sources.flatMap((source, sourceIndex) => source.questions.map((question, questionIndex) => (

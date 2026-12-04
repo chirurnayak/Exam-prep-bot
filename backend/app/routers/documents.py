@@ -1,13 +1,16 @@
+import asyncio
 import logging
 import mimetypes
 import threading
 import uuid
+from concurrent.futures import Future, ThreadPoolExecutor
 from datetime import datetime, timedelta
 from pathlib import Path
-from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, UploadFile, File, Form
+from typing import Optional
+from fastapi import APIRouter, Depends, HTTPException, UploadFile, File, Form
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
-from sqlalchemy import desc
+from sqlalchemy import and_, desc, or_
 from starlette.concurrency import run_in_threadpool
 from app.database import get_db
 from app.models import Document, DocumentChunk
@@ -20,7 +23,13 @@ from app.security import get_current_user, owned_query
 
 router = APIRouter(prefix="/api/documents", tags=["Study Materials"])
 logger = logging.getLogger(__name__)
-_document_processing_slots = threading.BoundedSemaphore(2)
+_document_processing_executor = ThreadPoolExecutor(
+    max_workers=2,
+    thread_name_prefix="study-material",
+)
+_document_processing_futures: dict[int, Future] = {}
+_document_processing_futures_lock = threading.RLock()
+_max_queued_document_processing = 100
 _stale_processing_after = timedelta(minutes=15)
 
 
@@ -165,15 +174,25 @@ def _mark_document_failed(
     document_id: int,
     message: str,
     processing_started_at: datetime,
+    *,
+    allow_waiting: bool = False,
 ) -> None:
     from app.database import SessionLocal
 
     db = SessionLocal()
     try:
-        db.query(Document).filter(
-            Document.id == document_id,
+        processing_claim = and_(
             Document.processing_status == "processing",
             Document.processing_started_at == processing_started_at,
+        )
+        state_filter = (
+            or_(processing_claim, Document.processing_status == "waiting")
+            if allow_waiting
+            else processing_claim
+        )
+        db.query(Document).filter(
+            Document.id == document_id,
+            state_filter,
         ).update(
             {
                 Document.processing_status: "failed",
@@ -190,92 +209,233 @@ def _mark_document_failed(
         db.close()
 
 
+def _finish_document_processing(document_id: int, future: Future) -> None:
+    try:
+        future.result()
+    except Exception:
+        logger.exception("Unexpected study-material processing error for document %s.", document_id)
+        from app.database import SessionLocal
+
+        db = SessionLocal()
+        try:
+            db.query(Document).filter(
+                Document.id == document_id,
+                Document.processing_status.in_(("waiting", "processing")),
+            ).update(
+                {
+                    Document.processing_status: "failed",
+                    Document.processing_started_at: None,
+                    Document.metadata_json: {
+                        "processing_error": (
+                            "The server could not process this document. Check that it is readable, "
+                            "then retry."
+                        )
+                    },
+                },
+                synchronize_session=False,
+            )
+            db.commit()
+        except Exception:
+            db.rollback()
+            logger.exception("Could not save the unexpected failure state for document %s.", document_id)
+        finally:
+            db.close()
+    finally:
+        with _document_processing_futures_lock:
+            if _document_processing_futures.get(document_id) is future:
+                _document_processing_futures.pop(document_id, None)
+
+
+def _schedule_document_processing(document_id: int) -> Optional[Future]:
+    with _document_processing_futures_lock:
+        current = _document_processing_futures.get(document_id)
+        if current and not current.done():
+            return current
+        if len(_document_processing_futures) >= _max_queued_document_processing:
+            logger.warning(
+                "Document processing queue is full; document %s will be picked up during recovery.",
+                document_id,
+            )
+            return None
+        try:
+            future = _document_processing_executor.submit(process_document, document_id)
+        except RuntimeError:
+            logger.exception(
+                "Could not queue document %s; it will be picked up during recovery.",
+                document_id,
+            )
+            return None
+        _document_processing_futures[document_id] = future
+        future.add_done_callback(
+            lambda completed: _finish_document_processing(document_id, completed)
+        )
+        return future
+
+
+def _recover_pending_document_processing() -> None:
+    from app.database import SessionLocal
+
+    cutoff = datetime.utcnow() - _stale_processing_after
+    db = SessionLocal()
+    try:
+        db.query(Document).filter(
+            Document.processing_status == "processing",
+            or_(
+                Document.processing_started_at <= cutoff,
+                (
+                    Document.processing_started_at.is_(None)
+                    & (Document.uploaded_at <= cutoff)
+                ),
+            ),
+        ).update(
+            {
+                Document.processing_status: "waiting",
+                Document.processing_started_at: None,
+                Document.metadata_json: {},
+            },
+            synchronize_session=False,
+        )
+        db.commit()
+        pending_ids = [
+            document_id
+            for (document_id,) in db.query(Document.id)
+            .filter(Document.processing_status == "waiting")
+            .order_by(Document.id.asc())
+            .all()
+        ]
+    except Exception:
+        db.rollback()
+        logger.exception("Could not recover pending study-material processing jobs.")
+        return
+    finally:
+        db.close()
+
+    for document_id in pending_ids:
+        if _schedule_document_processing(document_id) is None:
+            break
+
+
+async def recover_pending_document_processing() -> None:
+    await run_in_threadpool(_recover_pending_document_processing)
+
+
+async def monitor_pending_document_processing() -> None:
+    while True:
+        await asyncio.sleep(60)
+        await recover_pending_document_processing()
+
+
 def process_document(document_id: int) -> None:
     from app.database import SessionLocal
 
-    with _document_processing_slots:
-        processing_started_at = datetime.utcnow()
-        db = SessionLocal()
-        try:
-            claimed = (
-                db.query(Document)
-                .filter(
-                    Document.id == document_id,
-                    Document.processing_status == "waiting",
-                )
-                .update(
-                    {
-                        Document.processing_status: "processing",
-                        Document.processing_started_at: processing_started_at,
-                        Document.metadata_json: {},
-                    },
-                    synchronize_session=False,
-                )
+    processing_phase = "extract text from"
+    processing_started_at = datetime.utcnow()
+    db = SessionLocal()
+    try:
+        claimed = (
+            db.query(Document)
+            .filter(
+                Document.id == document_id,
+                Document.processing_status == "waiting",
             )
-            db.commit()
-            if not claimed:
-                return
-            document = db.query(Document).filter(Document.id == document_id).first()
-            if not document:
-                return
-            stored_path = document.file_path
-            filename = document.filename
-            owner_id = document.owner_id
-        except Exception:
-            db.rollback()
-            logger.exception("Could not start processing study material %s.", document_id)
-            _mark_document_failed(
-                document_id,
-                "The server could not start processing this upload. Please retry it.",
-                processing_started_at,
+            .update(
+                {
+                    Document.processing_status: "processing",
+                    Document.processing_started_at: processing_started_at,
+                    Document.metadata_json: {},
+                },
+                synchronize_session=False,
             )
+        )
+        db.commit()
+        if not claimed:
             return
-        finally:
-            db.close()
+        document = db.query(Document).filter(Document.id == document_id).first()
+        if not document:
+            return
+        stored_path = document.file_path
+        filename = document.filename
+        owner_id = document.owner_id
+        page_count = document.page_count
+        cached_chunks = (
+            db.query(DocumentChunk)
+            .filter(DocumentChunk.document_id == document_id)
+            .order_by(DocumentChunk.chunk_index.asc())
+            .all()
+        )
+        expected_chunk_count = document.chunk_count or 0
+        can_reuse_chunks = expected_chunk_count > 0 and len(cached_chunks) == expected_chunk_count
+        chunks_data = (
+            [
+                {
+                    "chunk_index": chunk.chunk_index,
+                    "page_number": chunk.page_number,
+                    "content": chunk.content,
+                }
+                for chunk in cached_chunks
+            ]
+            if can_reuse_chunks
+            else None
+        )
+    except Exception:
+        db.rollback()
+        logger.exception("Could not start processing study material %s.", document_id)
+        _mark_document_failed(
+            document_id,
+            "The server could not start processing this upload. Please retry it.",
+            processing_started_at,
+            allow_waiting=True,
+        )
+        return
+    finally:
+        db.close()
 
-        try:
+    try:
+        if chunks_data is None:
             with document_storage.local_document_file(stored_path) as local_path:
                 page_count, chunks_data, _ = PDFService.extract_document_text_and_chunks(
                     local_path,
                     filename,
                 )
 
-            if not chunks_data:
-                db = SessionLocal()
-                try:
-                    db.query(Document).filter(
-                        Document.id == document_id,
-                        Document.processing_status == "processing",
-                        Document.processing_started_at == processing_started_at,
-                    ).update(
-                        {
-                            Document.page_count: max(page_count, 1),
-                            Document.chunk_count: 0,
-                            Document.processing_status: "needs_review",
-                            Document.processing_started_at: None,
-                            Document.metadata_json: {
-                                "processing_error": (
-                                    "No selectable text was found. Scanned documents need OCR "
-                                    "before the chatbot can use them."
-                                )
-                            },
-                        },
-                        synchronize_session=False,
-                    )
-                    db.commit()
-                finally:
-                    db.close()
-                return
-
+        if not chunks_data:
             db = SessionLocal()
             try:
-                document = db.query(Document).filter(Document.id == document_id).first()
-                if (
-                    not document
-                    or document.processing_status != "processing"
-                    or document.processing_started_at != processing_started_at
-                ):
-                    return
+                db.query(Document).filter(
+                    Document.id == document_id,
+                    Document.processing_status == "processing",
+                    Document.processing_started_at == processing_started_at,
+                ).update(
+                    {
+                        Document.page_count: max(page_count, 1),
+                        Document.chunk_count: 0,
+                        Document.processing_status: "needs_review",
+                        Document.processing_started_at: None,
+                        Document.metadata_json: {
+                            "processing_error": (
+                                "No selectable text was found. Check that the PDF contains "
+                                "readable text or scanned pages supported by server-side OCR."
+                            )
+                        },
+                    },
+                    synchronize_session=False,
+                )
+                db.commit()
+            finally:
+                db.close()
+            return
+
+        processing_phase = "save extracted text for"
+        db = SessionLocal()
+        try:
+            document = db.query(Document).filter(Document.id == document_id).first()
+            if (
+                not document
+                or document.processing_status != "processing"
+                or document.processing_started_at != processing_started_at
+            ):
+                return
+            if not can_reuse_chunks:
                 db.query(DocumentChunk).filter(
                     DocumentChunk.document_id == document_id
                 ).delete(synchronize_session=False)
@@ -289,48 +449,80 @@ def process_document(document_id: int) -> None:
                     )
                     for chunk in chunks_data
                 )
-                document.page_count = page_count
-                document.chunk_count = len(chunks_data)
+            document.page_count = page_count
+            document.chunk_count = len(chunks_data)
+            db.commit()
+        finally:
+            db.close()
+
+        processing_phase = "index"
+        rag_service.add_document_chunks(
+            document_id=document_id,
+            filename=filename,
+            chunks=chunks_data,
+            reuse_existing=can_reuse_chunks,
+        )
+
+        db = SessionLocal()
+        try:
+            document = db.query(Document).filter(Document.id == document_id).first()
+            if (
+                document
+                and document.processing_status == "processing"
+                and document.processing_started_at == processing_started_at
+            ):
+                document.processing_status = "completed"
+                document.processing_started_at = None
+                document.metadata_json = {}
                 db.commit()
-            finally:
-                db.close()
-
-            rag_service.add_document_chunks(
-                document_id=document_id,
-                filename=filename,
-                chunks=chunks_data,
-            )
-
+        finally:
+            db.close()
+    except DocumentFileError as exc:
+        logger.info("Study material %s could not be processed: %s", document_id, exc)
+        if exc.needs_review:
             db = SessionLocal()
+            review_saved = False
             try:
-                document = db.query(Document).filter(Document.id == document_id).first()
-                if (
-                    document
-                    and document.processing_status == "processing"
-                    and document.processing_started_at == processing_started_at
-                ):
-                    document.processing_status = "completed"
-                    document.processing_started_at = None
-                    document.metadata_json = {}
-                    db.commit()
+                db.query(Document).filter(
+                    Document.id == document_id,
+                    Document.processing_status == "processing",
+                    Document.processing_started_at == processing_started_at,
+                ).update(
+                    {
+                        Document.processing_status: "failed",
+                        Document.processing_started_at: None,
+                        Document.metadata_json: {"processing_error": exc.detail},
+                    },
+                    synchronize_session=False,
+                )
+                db.commit()
+                review_saved = True
+            except Exception:
+                db.rollback()
+                logger.exception("Could not mark study material %s for review.", document_id)
             finally:
                 db.close()
-        except DocumentFileError as exc:
-            logger.info("Study material %s could not be processed: %s", document_id, exc)
+            if not review_saved:
+                _mark_document_failed(
+                    document_id,
+                    "The server could not save the OCR failure state. Retry this study material.",
+                    processing_started_at,
+                )
+        else:
             _mark_document_failed(document_id, exc.detail, processing_started_at)
-        except Exception:
-            logger.exception("Study material processing failed for document %s.", document_id)
-            _mark_document_failed(
-                document_id,
-                "The server could not process this document. Check that it is readable, then retry.",
-                processing_started_at,
-            )
+    except Exception:
+        logger.exception("Study material processing failed for document %s.", document_id)
+        _mark_document_failed(
+            document_id,
+            f"The server could not {processing_phase} this study material. Retry it; "
+            "you do not need to upload another copy.",
+            processing_started_at,
+        )
 
 
 def _reuse_existing_document(
     document: Document,
     db: Session,
-    background_tasks: BackgroundTasks,
 ):
     should_process = False
     if document.processing_status == "failed":
@@ -376,7 +568,7 @@ def _reuse_existing_document(
                 db.refresh(document)
                 should_process = True
     if should_process:
-        background_tasks.add_task(process_document, document.id)
+        _schedule_document_processing(document.id)
     return {
         **_serialize_document(document, duplicate=True),
         "message": "This study material already exists in your library.",
@@ -385,7 +577,6 @@ def _reuse_existing_document(
 
 @router.post("/upload")
 async def upload_document(
-    background_tasks: BackgroundTasks,
     file: UploadFile = File(...),
     subject: str = Form("Science"),
     class_grade: str = Form("Class 10"),
@@ -446,7 +637,7 @@ async def upload_document(
             Document.content_hash == staged_upload.content_hash
         ).first()
         if existing:
-            return _reuse_existing_document(existing, db, background_tasks)
+            return _reuse_existing_document(existing, db)
 
         content_type = mimetypes.guess_type(clean_filename)[0] or "application/octet-stream"
         stored_name = f"{uuid.uuid4().hex}{staged_upload.extension}"
@@ -486,14 +677,14 @@ async def upload_document(
             if duplicate:
                 await run_in_threadpool(document_storage.delete_pdf, stored_path)
                 stored_path = None
-                return _reuse_existing_document(duplicate, db, background_tasks)
+                return _reuse_existing_document(duplicate, db)
             raise
 
         db.refresh(document)
-        background_tasks.add_task(process_document, document.id)
+        _schedule_document_processing(document.id)
         return {
             **_serialize_document(document),
-            "message": "Upload received. Processing and indexing has started.",
+            "message": "Upload received. Processing and indexing is queued in the background.",
         }
     except HTTPException:
         db.rollback()

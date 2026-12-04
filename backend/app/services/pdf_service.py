@@ -1,6 +1,7 @@
 import codecs
 import hashlib
 import re
+import shutil
 import tempfile
 import xml.etree.ElementTree as ET
 import zipfile
@@ -26,14 +27,24 @@ SUPPORTED_FILE_TYPES = {
         "application/octet-stream",
     },
     ".txt": {"text/plain", "application/octet-stream"},
+    ".jpg": {"image/jpeg", "application/octet-stream"},
+    ".jpeg": {"image/jpeg", "application/octet-stream"},
+    ".png": {"image/png", "application/octet-stream"},
 }
 
 
 class DocumentFileError(ValueError):
-    def __init__(self, detail: str, status_code: int = 400):
+    def __init__(
+        self,
+        detail: str,
+        status_code: int = 400,
+        *,
+        needs_review: bool = False,
+    ):
         super().__init__(detail)
         self.detail = detail
         self.status_code = status_code
+        self.needs_review = needs_review
 
 
 @dataclass(frozen=True)
@@ -131,6 +142,14 @@ class PDFService:
                 raise DocumentFileError("The uploaded file is not a valid DOCX document.") from exc
             return
 
+        if extension in {".jpg", ".jpeg", ".png"}:
+            if extension in {".jpg", ".jpeg"}:
+                if not header.startswith(b"\xff\xd8"):
+                    raise DocumentFileError("The uploaded JPEG image is invalid or corrupted.")
+            elif not header.startswith(b"\x89PNG\r\n\x1a\n"):
+                raise DocumentFileError("The uploaded PNG image is invalid or corrupted.")
+            return
+
         if b"\x00" in header:
             raise DocumentFileError("TXT files must contain readable UTF-8 text.")
         PDFService._validate_utf8_file(file_path)
@@ -153,8 +172,8 @@ class PDFService:
 
     @staticmethod
     def validate_file(file_path: Path, file_size: int) -> Tuple[bool, str]:
-        if not str(file_path).lower().endswith(".pdf"):
-            return False, "Only PDF (.pdf) files are supported."
+        if Path(file_path).suffix.casefold() not in {".pdf", ".docx", ".txt", ".jpg", ".jpeg", ".png"}:
+            return False, "Only PDF, DOCX, TXT, JPG, JPEG, and PNG files are supported."
         if file_size > MAX_FILE_SIZE_MB * 1024 * 1024:
             return False, f"File size exceeds maximum allowed limit of {MAX_FILE_SIZE_MB}MB."
         return True, ""
@@ -182,6 +201,28 @@ class PDFService:
             return (1 if chunks else 0), chunks, preview
         if extension == ".docx":
             chunks, preview = PDFService._extract_docx(file_path)
+            return (1 if chunks else 0), chunks, preview
+        if extension in {".jpg", ".jpeg", ".png"}:
+            try:
+                with file_path.open("rb") as source:
+                    image_data = source.read()
+                document = fitz.open(
+                    stream=image_data,
+                    filetype="png" if extension == ".png" else "jpg",
+                )
+                if document.is_encrypted:
+                    raise DocumentFileError("Encrypted images are not supported.")
+                text_parts = []
+                for page_number, page in enumerate(document, start=1):
+                    text = PDFService._extract_pdf_page_text(page, page_number).strip()
+                    if text:
+                        text_parts.append(f"[Page {page_number}] {text}")
+                document.close()
+            except DocumentFileError:
+                raise
+            except (fitz.FileDataError, RuntimeError, OSError) as exc:
+                raise DocumentFileError("The uploaded image is invalid or unreadable.") from exc
+            chunks, preview = PDFService._extract_text_segments(text_parts)
             return (1 if chunks else 0), chunks, preview
         raise DocumentFileError("Unsupported file type. Upload a PDF, DOCX, or TXT study material.", 415)
 
@@ -255,7 +296,7 @@ class PDFService:
 
         for page_idx in range(page_count):
             page_number = page_idx + 1
-            text = doc[page_idx].get_text("text")
+            text = PDFService._extract_pdf_page_text(doc[page_idx], page_number)
             page_chunks, page_preview = PDFService._extract_text_segments(
                 [text],
                 page_number=page_number,
@@ -267,6 +308,31 @@ class PDFService:
             preview += page_preview
 
         return page_count, all_chunks, preview
+
+    @staticmethod
+    def _extract_pdf_page_text(page, page_number: int) -> str:
+        text = page.get_text("text")
+        if len(text.strip()) >= 40:
+            return text
+        if not page.get_images(full=True):
+            return text
+
+        if shutil.which("tesseract") is None:
+            raise DocumentFileError(
+                f"Scanned or image-only content was found on page {page_number}, but Tesseract OCR "
+                "is not installed on the server. Install Tesseract with English language data, "
+                "then retry this study material.",
+                needs_review=True,
+            )
+
+        try:
+            text_page = page.get_textpage_ocr(language="eng", dpi=200, full=False)
+            return page.get_text("text", textpage=text_page)
+        except (RuntimeError, ValueError, OSError) as exc:
+            raise DocumentFileError(
+                f"OCR could not read page {page_number}. Check the Tesseract installation and "
+                "English language data, then retry."
+            ) from exc
 
     @staticmethod
     def _extract_text_segments(
@@ -344,10 +410,14 @@ class PDFService:
         try:
             if doc.is_encrypted:
                 raise DocumentFileError("Password-protected PDFs are not supported.")
-            pages = [
-                f"[Page {page_number}] {doc[page_number - 1].get_text('text').strip()}"
-                for page_number in range(1, len(doc) + 1)
-            ]
+            pages = []
+            for page_number in range(1, len(doc) + 1):
+                page_text = PDFService._extract_pdf_page_text(
+                    doc[page_number - 1],
+                    page_number,
+                ).strip()
+                if page_text:
+                    pages.append(f"[Page {page_number}] {page_text}")
             return len(doc), "\n".join(text for text in pages if text.strip())
         finally:
             doc.close()

@@ -28,6 +28,13 @@ const MAX_IMAGE_SIZE_MB = 10;
 const MAX_IMAGE_SIZE_BYTES = MAX_IMAGE_SIZE_MB * 1024 * 1024;
 const MAX_DOCUMENT_SIZE_MB = 30;
 const MAX_DOCUMENT_SIZE_BYTES = MAX_DOCUMENT_SIZE_MB * 1024 * 1024;
+const formatFileSize = (size) => (
+  size < 1024
+    ? `${size} B`
+    : size < 1024 * 1024
+      ? `${Math.round(size / 1024)} KB`
+      : `${(size / (1024 * 1024)).toFixed(1)} MB`
+);
 const DEFAULT_IMAGE_MESSAGE = 'Please inspect the attached image. Identify the visible content, extract and explain readable text, and answer any visible questions.';
 const SUPPORTED_DOCUMENT_EXTENSIONS = new Set(['pdf', 'docx', 'txt']);
 const SUPPORTED_IMAGE_TYPES = {
@@ -36,28 +43,6 @@ const SUPPORTED_IMAGE_TYPES = {
   jpeg: ['image/jpeg', 'image/jpg'],
   webp: ['image/webp'],
 };
-
-const waitForUploadPoll = (delay, signal) => new Promise((resolve, reject) => {
-  if (signal.aborted) {
-    const error = new Error('Upload canceled.');
-    error.name = 'AbortError';
-    reject(error);
-    return;
-  }
-
-  const timeout = setTimeout(() => {
-    signal.removeEventListener('abort', handleAbort);
-    resolve();
-  }, delay);
-  const handleAbort = () => {
-    clearTimeout(timeout);
-    signal.removeEventListener('abort', handleAbort);
-    const error = new Error('Upload canceled.');
-    error.name = 'AbortError';
-    reject(error);
-  };
-  signal.addEventListener('abort', handleAbort, { once: true });
-});
 
 const RESPONSE_STYLES = [
   { id: 'fast', label: 'Fast Answer', desc: 'Concise answer with faster generation' },
@@ -77,6 +62,8 @@ export default function Chatbot({ studentInfo }) {
 
   const [conversations, setConversations] = useState([]);
   const [currentConvId, setCurrentConvId] = useState(initialConvId ? Number(initialConvId) : null);
+  const currentConvIdRef = useRef(currentConvId);
+  currentConvIdRef.current = currentConvId;
   const [messages, setMessages] = useState([]);
   const [inputMessage, setInputMessage] = useState('');
   const [loading, setLoading] = useState(false);
@@ -108,6 +95,7 @@ export default function Chatbot({ studentInfo }) {
   const recognitionRef = useRef(null);
   const voiceSessionRef = useRef(null);
   const imagePreviewUrlsRef = useRef(new Set());
+  const completedUploadAttachmentsRef = useRef(new Set());
 
   const revokeImagePreview = (previewUrl) => {
     if (!previewUrl || !imagePreviewUrlsRef.current.has(previewUrl)) return;
@@ -308,6 +296,16 @@ export default function Chatbot({ studentInfo }) {
     }
   };
 
+  const hasProcessingDocuments = documents.some(
+    (document) => ['waiting', 'processing'].includes(document.processing_status),
+  );
+
+  useEffect(() => {
+    if (!hasProcessingDocuments) return undefined;
+    const interval = window.setInterval(fetchDocuments, 3000);
+    return () => window.clearInterval(interval);
+  }, [hasProcessingDocuments]);
+
   const handleNewConversation = async () => {
     try {
       const res = await chatApi.createConversation({
@@ -372,13 +370,19 @@ export default function Chatbot({ studentInfo }) {
     return conversationId;
   };
 
-  const updateAttachedDocuments = async (conversationId, nextDocuments) => {
+  const updateAttachedDocuments = async (
+    conversationId,
+    nextDocuments,
+    responseStyle = selectedStyle,
+  ) => {
     const res = await chatApi.updateConversationDocuments(
       conversationId,
       nextDocuments.map((document) => document.id),
-      { response_style: selectedStyle },
+      { response_style: responseStyle },
     );
-    setAttachedDocuments(res.data.documents || []);
+    if (currentConvIdRef.current === conversationId) {
+      setAttachedDocuments(res.data.documents || []);
+    }
     setConversations((current) => current.map((conversation) => (
       conversation.id === conversationId
         ? { ...conversation, documents: res.data.documents, document_ids: res.data.document_ids }
@@ -465,69 +469,38 @@ export default function Chatbot({ studentInfo }) {
         signal: controller.signal,
         onUploadProgress: (event) => {
           if (!event.total || controller.signal.aborted) return;
-          const progress = Math.min(100, Math.round((event.loaded / event.total) * 100));
+          const progress = Math.min(99, Math.round((event.loaded / event.total) * 100));
           updateUploadQueueItem(item.id, {
             progress,
-            status: progress === 100 ? 'processing' : 'uploading',
+            status: 'uploading',
           });
         },
       });
-      let document = response.data;
+      const document = response.data;
       updateUploadQueueItem(item.id, {
         documentId: document.id,
+        conversationId,
         progress: 100,
-        status: document.processing_status === 'processing' ? 'processing' : 'waiting',
+        status: document.processing_status,
       });
       upsertDocument(document);
 
-      let consecutiveConnectionErrors = 0;
-      for (let attempt = 0; attempt < 400; attempt += 1) {
-        if (document.processing_status === 'needs_review') {
-          const message = document.processing_error || 'No selectable text was found in this document.';
-          updateUploadQueueItem(item.id, {
-            status: 'failed',
-            progress: 100,
-            error: message,
-            retryable: false,
-          });
-          upsertDocument(document);
-          throw new Error(message);
-        }
-        if (document.processing_status === 'completed') {
-          updateUploadQueueItem(item.id, {
-            status: 'completed',
-            progress: 100,
-          });
-          upsertDocument(document);
-          return document;
-        }
-        if (document.processing_status === 'failed') {
-          throw new Error(document.processing_error || 'The server could not process this document.');
-        }
-
-        await waitForUploadPoll(1500, controller.signal);
-        try {
-          const statusResponse = await documentsApi.get(document.id, { signal: controller.signal });
-          document = statusResponse.data;
-          consecutiveConnectionErrors = 0;
-          updateUploadQueueItem(item.id, {
-            documentId: document.id,
-            progress: 100,
-            status: document.processing_status === 'waiting' ? 'waiting' : 'processing',
-          });
-          upsertDocument(document);
-        } catch (error) {
-          if (controller.signal.aborted || error.name === 'AbortError') throw error;
-          if (error.response && error.response.status < 500) {
-            throw new Error(getUploadErrorMessage(error));
-          }
-          consecutiveConnectionErrors += 1;
-          if (consecutiveConnectionErrors >= 5) {
-            throw new Error('Connection interrupted while checking processing. Retry this file to resume safely.');
-          }
-        }
+      if (document.processing_status === 'needs_review') {
+        const message = document.processing_error || 'No selectable text was found in this document.';
+        updateUploadQueueItem(item.id, {
+          status: 'failed',
+          error: message,
+          retryable: false,
+        });
+        throw new Error(message);
       }
-      throw new Error('Processing is taking longer than expected. Retry this file to check again.');
+      if (document.processing_status === 'failed') {
+        throw new Error(document.processing_error || 'The server could not process this document.');
+      }
+      if (document.processing_status === 'completed') {
+        updateUploadQueueItem(item.id, { status: 'completed', progress: 100 });
+      }
+      return document;
     } finally {
       if (uploadControllersRef.current.get(item.id) === controller) {
         uploadControllersRef.current.delete(item.id);
@@ -540,11 +513,65 @@ export default function Chatbot({ studentInfo }) {
       (document) => document.processing_status === 'completed',
     );
     if (!readyDocuments.length) return;
+    const conversation = await chatApi.getConversation(conversationId);
     const byId = new Map(
-      [...attachedDocuments, ...readyDocuments].map((document) => [document.id, document]),
+      [...(conversation.data.documents || []), ...readyDocuments]
+        .map((document) => [document.id, document]),
     );
-    await updateAttachedDocuments(conversationId, Array.from(byId.values()));
+    await updateAttachedDocuments(
+      conversationId,
+      Array.from(byId.values()),
+      conversation.data.response_style || selectedStyle,
+    );
   };
+
+  useEffect(() => {
+    const documentsById = new Map(documents.map((document) => [document.id, document]));
+    const readyUploadsByConversation = new Map();
+    let changed = false;
+    const nextQueue = uploadQueue.map((item) => {
+      if (!item.documentId || !['waiting', 'processing'].includes(item.status)) return item;
+      const document = documentsById.get(item.documentId);
+      if (!document) return item;
+
+      if (document.processing_status === 'completed') {
+        changed = true;
+        if (!completedUploadAttachmentsRef.current.has(item.id)) {
+          completedUploadAttachmentsRef.current.add(item.id);
+          if (item.conversationId) {
+            const ready = readyUploadsByConversation.get(item.conversationId) || [];
+            ready.push(document);
+            readyUploadsByConversation.set(item.conversationId, ready);
+          }
+        }
+        return { ...item, status: 'completed', progress: 100, error: '' };
+      }
+      if (['failed', 'needs_review'].includes(document.processing_status)) {
+        changed = true;
+        return {
+          ...item,
+          status: 'failed',
+          error: document.processing_error || 'The server could not process this document.',
+          retryable: document.processing_status !== 'needs_review',
+        };
+      }
+      if (document.processing_status !== item.status) {
+        changed = true;
+        return { ...item, status: document.processing_status };
+      }
+      return item;
+    });
+
+    if (changed) setUploadQueue(nextQueue);
+    readyUploadsByConversation.forEach((readyDocuments, conversationId) => {
+      attachCompletedDocuments(conversationId, readyDocuments).catch((error) => {
+        console.error('Could not attach the processed study material to this chat:', error);
+        setUploadError(
+          error.response?.data?.detail || 'The material is ready, but could not be attached to this chat.',
+        );
+      });
+    });
+  }, [documents, uploadQueue]);
 
   const validateDocumentFile = (file) => {
     const extension = file.name.split('.').pop()?.toLowerCase();
@@ -672,6 +699,7 @@ export default function Chatbot({ studentInfo }) {
   };
 
   const handleDismissUpload = (uploadId) => {
+    completedUploadAttachmentsRef.current.delete(uploadId);
     setUploadQueue((current) => current.filter((item) => item.id !== uploadId));
   };
 
@@ -1287,7 +1315,14 @@ export default function Chatbot({ studentInfo }) {
                       </span>
                       <div className="min-w-0 flex-1">
                         <div className="flex flex-wrap items-baseline justify-between gap-x-2">
-                          <p className="truncate text-xs font-medium text-slate-800">{item.filename}</p>
+                          <p className="truncate text-xs font-medium text-slate-800">
+                            {item.filename}
+                            {item.file && (
+                              <span className="ml-1.5 font-normal text-slate-500">
+                                {formatFileSize(item.file.size)}
+                              </span>
+                            )}
+                          </p>
                           <span className={`text-[10px] font-semibold ${
                             item.status === 'completed'
                               ? 'text-emerald-700'
@@ -1296,7 +1331,7 @@ export default function Chatbot({ studentInfo }) {
                                 : 'text-brand-700'
                           }`}>{statusLabel}</span>
                         </div>
-                        {['uploading', 'processing'].includes(item.status) && (
+                        {item.status === 'uploading' && (
                           <div className="mt-1.5">
                             <div
                               className="h-1.5 overflow-hidden rounded-full bg-slate-200"
@@ -1307,20 +1342,23 @@ export default function Chatbot({ studentInfo }) {
                               aria-valuenow={item.progress}
                             >
                               <div
-                                className={`h-full rounded-full bg-brand-600 transition-all ${
-                                  item.status === 'processing' && item.progress === 100
-                                    ? 'animate-pulse'
-                                    : ''
-                                }`}
+                                className="h-full rounded-full bg-brand-600 transition-all"
                                 style={{ width: `${item.progress}%` }}
                               />
                             </div>
-                            <p className="mt-1 text-[10px] text-slate-500">
-                              {item.status === 'processing'
-                                ? 'Uploaded · processing and indexing'
-                                : `${item.progress}% uploaded`}
-                            </p>
+                            <p className="mt-1 text-[10px] text-slate-500">{item.progress}% uploaded</p>
                           </div>
+                        )}
+                        {item.status === 'waiting' && (
+                          <p className="mt-1 text-[10px] text-slate-500">Upload complete · waiting for a processing worker</p>
+                        )}
+                        {item.status === 'processing' && (
+                          <p className="mt-1 text-[10px] text-slate-500">
+                            Upload complete · extracting and indexing in the background
+                          </p>
+                        )}
+                        {item.status === 'completed' && (
+                          <p className="mt-1 text-[10px] font-medium text-emerald-700">Ready for chatbot use</p>
                         )}
                         {item.error && (
                           <p className={`mt-1 text-[10px] ${

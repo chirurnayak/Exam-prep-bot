@@ -270,12 +270,7 @@ async def preview_sources(
         for document_id in unique_ids:
             document = documents_by_id[document_id]
             text = _build_document_context(db, [document], user)
-            questions = await examination_service.extract_questions_from_text(
-                text,
-                document.filename,
-                owner_id=user.id,
-                db=db,
-            )
+            questions = examination_service.extract_questions_programmatically(text)
             source_results.append({"source_label": document.filename, "questions": questions})
     except HTTPException:
         raise

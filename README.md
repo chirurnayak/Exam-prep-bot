@@ -25,6 +25,7 @@
 - **Responsive Processing**: Files are staged in bounded chunks, deduplicated by content, and processed in the background with per-file status and retry support. A retry requeues failed or processing jobs stalled for over 15 minutes.
 - **Safe Schema Updates**: Existing SQLite and PostgreSQL databases add nullable content-hash and processing-lease columns automatically; no manual migration is required.
 - **Page-aware extraction**: PDFs are extracted with **PyMuPDF (`pymupdf`)**; DOCX and TXT are streamed into structured knowledge chunks.
+- **Scanned PDF support**: image-only pages use PyMuPDF OCR when Tesseract and its English language data are installed on the backend host. Without them, the document is marked for review with an actionable message instead of being indexed as empty.
 - **Semantic Vector Storage**: Indexes chunks into **ChromaDB** using **Sentence Transformers (`all-MiniLM-L6-v2`)**, in small batches to limit memory use.
 - **Grounded Answers & Citations**: Answers are grounded directly in the student's uploaded material with clickable verification citations: `[Source: Science_Ch6.pdf, Page 2]`.
 - **Zero Fabrication**: If the textbook does not contain sufficient details, the tutor explicitly tells the student instead of inventing unsupported claims.
@@ -77,6 +78,7 @@
 ### 1. Prerequisites
 - **Python 3.11** (Installed and in PATH)
 - **Node.js 18+** (For frontend development)
+- **Tesseract OCR** (Optional; needed to extract text from scanned/image-only PDF pages)
 
 ### 2. Configure Gemini
 From the repository root in PowerShell, install backend dependencies and create the backend environment file:
@@ -109,6 +111,8 @@ Set-Location backend
 For image-based question papers, configure `GEMINI_MODEL` in `backend\.env` to a Gemini model that supports image input. Image extraction uses the existing Gemini integration; no additional AI provider or package is required.
 
 ### 5. Launch ExamMate AI
+
+Study-material uploads are stored before processing and return while extraction/indexing continues in a bounded background worker pool. The chatbot enables a material only after indexing completes. Waiting jobs and jobs stale for more than 15 minutes are recovered on backend startup.
 
 #### Option A: One-Click Launch (Unified Production Mode)
 Double-click `run_app.bat` or run:
@@ -194,6 +198,10 @@ The root `render.yaml` defines a free Render web service for FastAPI. `frontend/
 4. Verify the API at `https://YOUR_RENDER_SERVICE.onrender.com/api/health`, then open the Vercel site and create an account. Passwords must be at least 12 characters.
 
 The Render Blueprint sets `APP_ENV=production` so session cookies are Secure and HttpOnly. Only the API reads `GEMINI_API_KEY`; never put it in frontend code, a `VITE_` variable, or GitHub. The API applies default quotas of 20 AI operations per account per day and 100 total per day.
+
+For local chatbot testing, `DEV_AI_TEST_MODE=true` may be set in `backend/.env` only while `APP_ENV=development`. This skips only the per-account daily cap; requests still require an authenticated account, are recorded, and remain subject to the shared daily cap. The backend refuses to start if this mode is enabled with `APP_ENV=production`.
+
+AI usage is stored in the `ai_usage` table as separate per-user (`user:<id>`) and shared (`global`) rows, each keyed by an ISO date. The daily limits use the server's local date; a new date starts a new counter row, while prior rows are retained.
 
 This is a temporary demo configuration: Render's free filesystem is ephemeral and the free service may sleep when idle. SQLite users/sessions, uploaded PDFs, Chroma indexes, and usage counters can be lost when the service restarts or redeploys; local data is not imported. Do not use this setup for sensitive or irreplaceable records. PDF text remains in SQLite and the app can fall back to keyword retrieval if local vector embeddings are unavailable; semantic retrieval depends on the embedding model fitting the free instance's resources. Persistent storage, reliable backups, and scaling require a separate paid or managed database/object-storage setup, which this configuration does not create.
 

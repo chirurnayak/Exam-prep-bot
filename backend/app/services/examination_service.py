@@ -45,7 +45,7 @@ class ExaminationService:
         return [ExaminationService._normalize_question(question) for question in questions]
 
     @staticmethod
-    def _normalize_question(question: Any) -> Dict[str, Any]:
+    def _normalize_question(question: Any, allow_missing_answer: bool = False) -> Dict[str, Any]:
         if not isinstance(question, dict):
             raise ValueError("A question in the AI response was incomplete.")
 
@@ -78,10 +78,13 @@ class ExaminationService:
                 option_index = ord(correct_answer.upper()) - ord("A")
                 if option_index < len(options):
                     correct_answer = options[option_index]
-            if not correct_answer or correct_answer.casefold() not in {
+            valid_answer = correct_answer and correct_answer.casefold() in {
                 option.casefold() for option in options
-            }:
+            }
+            if not valid_answer and not allow_missing_answer:
                 raise ValueError(f'The MCQ "{question_text[:80]}" has no valid answer key.')
+            if not valid_answer:
+                correct_answer = ""
 
         try:
             marks = float(question.get("marks") or 1)
@@ -133,10 +136,14 @@ Return only JSON with this shape:
     ) -> List[Dict[str, Any]]:
         if len(source_text.strip()) < 20:
             raise ValueError("The selected source contains too little readable text to extract questions.")
-        prompt = ExaminationService._question_extraction_prompt(source_text, source_label)
-        ExaminationService._consume_usage(db, owner_id)
-        response_text = await gemini_service.generate_json(prompt, temperature=0.1)
-        return ExaminationService._parse_questions(response_text)
+        questions = ExaminationService.extract_questions_programmatically(source_text)
+        if questions:
+            return questions
+
+        raise ValueError(
+            f'"{source_label}" was readable, but no clearly numbered questions could be identified. '
+            "Use a clearer PDF or image with question numbers and separated options."
+        )
 
     @staticmethod
     async def extract_questions_from_image(
@@ -147,23 +154,164 @@ Return only JSON with this shape:
         owner_id: Optional[int] = None,
         db: Optional[Session] = None,
     ) -> List[Dict[str, Any]]:
-        prompt = ExaminationService._question_extraction_prompt(
-            context_text or "Extract readable questions directly from the attached image. "
-            "Do not invent text or questions. Mark uncertain wording [unclear].",
-            source_label,
+        import pymupdf as fitz
+
+        try:
+            document = fitz.open(stream=image_data, filetype="jpg" if "jpeg" in mime_type else mime_type.split("/")[-1])
+            if document.is_encrypted:
+                raise ValueError("The uploaded image is encrypted.")
+            text_parts = []
+            for page_number, page in enumerate(document, start=1):
+                text = page.get_text("text").strip()
+                if len(text) < 40:
+                    text_page = page.get_textpage_ocr(language="eng", dpi=200, full=False)
+                    text = page.get_text("text", textpage=text_page).strip()
+                if text:
+                    text_parts.append(f"[Page {page_number}] {text}")
+            document.close()
+        except Exception as exc:
+            document = None
+            if isinstance(exc, ValueError):
+                raise
+            raise ValueError(
+                f'"{source_label}" could not be read. The image may be corrupted or Tesseract OCR may be unavailable.'
+            ) from exc
+
+        source_text = "\n".join(text_parts)
+        questions = ExaminationService.extract_questions_programmatically(source_text)
+        if questions:
+            return questions
+        raise ValueError(
+            f'"{source_label}" was opened, but no clearly numbered questions could be identified by OCR.'
         )
-        prompt += "\nThe attached image is the authoritative source. Do not claim questions came from the text context unless visible in the image."
-        ExaminationService._consume_usage(db, owner_id)
-        response_text = await gemini_service.generate_json_with_image(
-            prompt,
-            image_data,
-            mime_type,
-        )
-        return ExaminationService._parse_questions(response_text)
 
     @staticmethod
     def _normalized_text(value: str) -> str:
         return " ".join(re.sub(r"[^a-z0-9]+", " ", value.casefold()).split())
+
+    @staticmethod
+    def extract_questions_programmatically(source_text: str) -> List[Dict[str, Any]]:
+        text = re.sub(r"\r\n?", "\n", source_text)
+        starts = list(re.finditer(
+            r"(?m)^(?:\[[^\]]+\]\s*)?(?:Question\s*)?(?:Q\s*)?(\d{1,3})[\s.):-]+",
+            text,
+            flags=re.IGNORECASE,
+        ))
+        if not starts:
+            cleaned = re.sub(r"\[Page \d+\]\s*", "", text)
+            fallback_questions = []
+            for paragraph in re.split(r"\n{2,}", cleaned):
+                paragraph = " ".join(paragraph.split())
+                option_match = re.search(
+                    r"\s*A[\).:\s-]+\s*(.*?)\s+B[\).:\s-]+\s*(.*?)\s+C[\).:\s-]+\s*(.*?)\s+D[\).:\s-]+\s*(.*)$",
+                    paragraph,
+                    flags=re.IGNORECASE,
+                )
+                if option_match:
+                    question_text = paragraph[:option_match.start()].strip()
+                    options = [option.strip() for option in option_match.groups()]
+                    if len(question_text) >= 3 and len(set(option.casefold() for option in options)) == 4:
+                        fallback_questions.append({
+                            "question_text": question_text,
+                            "question_type": "mcq",
+                            "options": options,
+                            "correct_answer": None,
+                            "explanation": "",
+                            "marking_guide": "",
+                            "marks": 1.0,
+                            "answer_source": "ai_estimate",
+                        })
+                elif len(paragraph) >= 20:
+                    word_count = len(re.findall(r"\b[\w'-]+\b", paragraph))
+                    fallback_questions.append({
+                        "question_text": paragraph,
+                        "question_type": "long_answer" if word_count >= 70 else "short_answer",
+                        "options": None,
+                        "correct_answer": None,
+                        "explanation": "",
+                        "marking_guide": "",
+                        "marks": 1.0,
+                        "answer_source": "ai_estimate",
+                    })
+            return fallback_questions
+
+        answer_key = {}
+        answer_key_pattern = re.compile(
+            r"(?:^|\n)\s*(\d{1,3})\s*(?:[:.)-]|\s)\s*([A-D])(?:\b|\s)",
+            flags=re.IGNORECASE,
+        )
+        for match in answer_key_pattern.finditer(text):
+            answer_key[match.group(1)] = match.group(2).upper()
+
+        questions = []
+        seen = set()
+        for index, start in enumerate(starts):
+            end = starts[index + 1].start() if index + 1 < len(starts) else len(text)
+            block = text[start.end():end].strip()
+            block = re.sub(r"\n+\s*(?:OR|and)\s*\n+", "\n", block, flags=re.IGNORECASE)
+            lines = [line.strip() for line in block.splitlines() if line.strip()]
+            if not lines:
+                continue
+
+            option_lines = []
+            content_lines = []
+            for line in lines:
+                option_match = re.match(r"^([A-D])(?:[\).:\s-]+)\s*(.+)$", line, flags=re.IGNORECASE)
+                if option_match:
+                    option_lines.append(option_match.group(2).strip())
+                else:
+                    content_lines.append(line)
+
+            question_text = " ".join(content_lines).strip()
+            question_text = re.sub(
+                r"\b(?:Answer|Ans)\s*[:=-]?\s*[A-D]\b.*$",
+                "",
+                question_text,
+                flags=re.IGNORECASE,
+            ).strip()
+            if len(question_text) < 3:
+                continue
+
+            marks = 1.0
+            marks_match = re.search(
+                r"(?:\[|\()?(\d+(?:\.\d+)?)\s*(?:marks?|m)(?:\]|\))?",
+                question_text,
+                flags=re.IGNORECASE,
+            )
+            if marks_match:
+                marks = float(marks_match.group(1))
+
+            options = option_lines if len(option_lines) == 4 else []
+            unique_options = len({option.casefold() for option in options}) == 4
+            if options and unique_options:
+                question_type = "mcq"
+            else:
+                options = []
+                word_count = len(re.findall(r"\b[\w'-]+\b", question_text))
+                question_type = "long_answer" if marks >= 5 or word_count >= 70 else "short_answer"
+
+            answer_letter = answer_key.get(start.group(1).upper())
+            correct_answer = None
+            if question_type == "mcq" and answer_letter:
+                option_index = ord(answer_letter) - ord("A")
+                if 0 <= option_index < len(options):
+                    correct_answer = options[option_index]
+
+            normalized = ExaminationService._normalized_text(question_text)
+            if not normalized or normalized in seen:
+                continue
+            seen.add(normalized)
+            questions.append({
+                "question_text": question_text,
+                "question_type": question_type,
+                "options": options if question_type == "mcq" else None,
+                "correct_answer": correct_answer,
+                "explanation": "",
+                "marking_guide": "",
+                "marks": marks,
+                "answer_source": "paper" if correct_answer else "ai_estimate",
+            })
+        return questions
 
     @staticmethod
     def _question_type_distribution(
@@ -290,7 +438,7 @@ Return only JSON:
         context_text: str,
     ) -> List[Dict[str, Any]]:
         paper_questions = [
-            {**ExaminationService._normalize_question(question), "source_type": "paper"}
+            {**ExaminationService._normalize_question(question, allow_missing_answer=True), "source_type": "paper"}
             for question in source_questions
         ]
         paper_questions = [

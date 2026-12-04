@@ -15,6 +15,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from app.database import Base, get_db
 from app.main import app
+from app.models import AIUsage, User
 from app.services.examination_service import examination_service
 from app.services.gemini_service import GeminiServiceError
 from app.security import _auth_attempt_lock, _auth_attempts
@@ -169,6 +170,60 @@ class ExaminationApiTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(signed_out.status_code, 200, signed_out.text)
         current = await self.client.get("/api/auth/me")
         self.assertEqual(current.status_code, 401)
+
+    async def test_developer_ai_mode_keeps_auth_and_shared_limit(self):
+        response_payload = {
+            "connected": True,
+            "provider": "Google Gemini",
+            "model": "test-model",
+            "message": "Connected.",
+        }
+        with (
+            patch("app.security.DEV_AI_TEST_MODE", True),
+            patch("app.security.GEMINI_DAILY_LIMIT_PER_USER", 0),
+            patch("app.security.GEMINI_DAILY_LIMIT_GLOBAL", 1),
+            patch(
+                "app.routers.settings.gemini_service.test_connection",
+                new=AsyncMock(return_value=response_payload),
+            ),
+        ):
+            response = await self.client.post("/api/settings/test-gemini")
+            self.assertEqual(response.status_code, 200, response.text)
+
+            unauthenticated = httpx.AsyncClient(
+                transport=httpx.ASGITransport(app=app),
+                base_url="http://test",
+            )
+            try:
+                rejected = await unauthenticated.post("/api/settings/test-gemini")
+                self.assertEqual(rejected.status_code, 401, rejected.text)
+            finally:
+                await unauthenticated.aclose()
+
+            db = self.TestSession()
+            try:
+                user = db.query(User).filter(User.email == "student@example.com").one()
+                today = datetime.date.today().isoformat()
+                user_usage = (
+                    db.query(AIUsage)
+                    .filter(
+                        AIUsage.scope == f"user:{user.id}",
+                        AIUsage.usage_date == today,
+                    )
+                    .one()
+                )
+                global_usage = (
+                    db.query(AIUsage)
+                    .filter(AIUsage.scope == "global", AIUsage.usage_date == today)
+                    .one()
+                )
+                self.assertEqual(user_usage.request_count, 1)
+                self.assertEqual(global_usage.request_count, 1)
+            finally:
+                db.close()
+
+            globally_limited = await self.client.post("/api/settings/test-gemini")
+            self.assertEqual(globally_limited.status_code, 429, globally_limited.text)
 
     async def test_mcq_attempt_autosaves_submits_read_only_and_appears_in_history(self):
         created = await self.create_exam()
@@ -488,14 +543,6 @@ class ExaminationApiTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual([item["question_type"] for item in result["evaluations"]], ["mcq", "short_answer"])
 
     async def test_pdf_mixed_source_preserves_mcq_options_and_generates_selected_short_answer(self):
-        extracted_mcq = {
-            "question_text": "Which gas do plants absorb?",
-            "question_type": "short_answer",
-            "options": ["Oxygen", "Nitrogen", "Carbon dioxide", "Hydrogen"],
-            "correct_answer": "Carbon dioxide",
-            "answer_source": "paper",
-            "marks": 1,
-        }
         generated_short_answer = {
             "question_text": "State one function of chlorophyll.",
             "question_type": "short_answer",
@@ -511,10 +558,7 @@ class ExaminationApiTests(unittest.IsolatedAsyncioTestCase):
 
         with patch(
             "app.services.examination_service.gemini_service.generate_json",
-            new=AsyncMock(side_effect=[
-                json.dumps({"questions": [extracted_mcq]}),
-                json.dumps({"questions": [generated_short_answer]}),
-            ]),
+            new=AsyncMock(return_value=json.dumps({"questions": [generated_short_answer]})),
         ):
             preview = await self.client.post(
                 "/api/examinations/sources/preview",
@@ -546,38 +590,21 @@ class ExaminationApiTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual([question["source_type"] for question in questions], ["paper", "ai"])
 
     async def test_pdf_paper_only_supports_mcq_short_answer_and_mixed_selections(self):
-        extracted_questions = [
-            {
-                "question_text": "Which gas do plants absorb?",
-                "question_type": "short_answer",
-                "options": ["Oxygen", "Nitrogen", "Carbon dioxide", "Hydrogen"],
-                "correct_answer": "Carbon dioxide",
-                "answer_source": "paper",
-                "marks": 1,
-            },
-            {
-                "question_text": "State one function of chlorophyll.",
-                "question_type": "short_answer",
-                "correct_answer": "It absorbs light energy for photosynthesis.",
-                "marking_guide": "Mention absorption of light energy.",
-                "answer_source": "paper",
-                "marks": 1,
-            },
-        ]
         document = pymupdf.open()
         page = document.new_page()
-        page.insert_text((72, 72), "A biology examination paper with two questions.")
+        page.insert_text(
+            (72, 72),
+            "1. Which gas do plants absorb?\n"
+            "A) Oxygen\nB) Nitrogen\nC) Carbon dioxide\nD) Hydrogen\n"
+            "2. State one function of chlorophyll.",
+        )
         pdf_bytes = document.tobytes()
         document.close()
 
-        with patch(
-            "app.services.examination_service.gemini_service.generate_json",
-            new=AsyncMock(return_value=json.dumps({"questions": extracted_questions})),
-        ):
-            preview = await self.client.post(
-                "/api/examinations/sources/preview",
-                files={"files": ("biology-paper.pdf", pdf_bytes, "application/pdf")},
-            )
+        preview = await self.client.post(
+            "/api/examinations/sources/preview",
+            files={"files": ("biology-paper.pdf", pdf_bytes, "application/pdf")},
+        )
         self.assertEqual(preview.status_code, 200, preview.text)
         source_questions = preview.json()["sources"][0]["questions"]
 

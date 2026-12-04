@@ -1,4 +1,6 @@
+import asyncio
 import os
+from contextlib import asynccontextmanager, suppress
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from app.database import (
@@ -17,10 +19,24 @@ Base.metadata.create_all(bind=engine)
 run_postgresql_migrations()
 run_sqlite_migrations()
 
+
+@asynccontextmanager
+async def lifespan(_app):
+    await documents.recover_pending_document_processing()
+    recovery_task = asyncio.create_task(documents.monitor_pending_document_processing())
+    try:
+        yield
+    finally:
+        recovery_task.cancel()
+        with suppress(asyncio.CancelledError):
+            await recovery_task
+
+
 app = FastAPI(
     title="ExamMate AI Backend",
     description="Intelligent Academic Assistant & Exam Preparation API for School Students",
-    version="1.0.0"
+    version="1.0.0",
+    lifespan=lifespan,
 )
 
 frontend_origins = [

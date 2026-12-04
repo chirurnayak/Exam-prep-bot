@@ -25,10 +25,14 @@ GEMINI_MODEL = os.getenv("GEMINI_MODEL", "gemini-3.5-flash-lite").strip()
 GEMINI_TIMEOUT_SECONDS = 90
 EMBEDDING_MODEL_NAME = os.getenv("EMBEDDING_MODEL", "all-MiniLM-L6-v2")
 GCS_BUCKET = os.getenv("GCS_BUCKET", "").strip()
+APP_ENV = os.getenv("APP_ENV", "development").strip().casefold()
+DEV_AI_TEST_MODE = os.getenv("DEV_AI_TEST_MODE", "false").strip().casefold() == "true"
+if DEV_AI_TEST_MODE and APP_ENV != "development":
+    raise RuntimeError("DEV_AI_TEST_MODE can only be enabled when APP_ENV=development.")
 SESSION_COOKIE_NAME = "exammate_session"
 SESSION_TTL_SECONDS = 7 * 24 * 60 * 60
 SESSION_BROWSER_TTL_SECONDS = 12 * 60 * 60
-SECURE_COOKIES = os.getenv("APP_ENV", "development").strip().casefold() == "production"
+SECURE_COOKIES = APP_ENV == "production"
 SMTP_HOST = os.getenv("SMTP_HOST", "").strip()
 SMTP_PORT = int(os.getenv("SMTP_PORT", "587"))
 SMTP_USERNAME = os.getenv("SMTP_USERNAME", "").strip()
@@ -43,5 +47,5 @@ GEMINI_DAILY_LIMIT_GLOBAL = int(os.getenv("GEMINI_DAILY_LIMIT_GLOBAL", "100"))
 
 MAX_FILE_SIZE_MB = 30
 MAX_IMAGE_SIZE_MB = 10
-CHUNK_SIZE = 600
-CHUNK_OVERLAP = 100
+CHUNK_SIZE = 1000
+CHUNK_OVERLAP = 150
