@@ -22,7 +22,7 @@ import {
   ImagePlus
 } from 'lucide-react';
 import MarkdownRenderer from '../components/MarkdownRenderer';
-import { chatApi, documentsApi } from '../api/client';
+import { API_BASE_URL, chatApi, documentsApi } from '../api/client';
 
 const MAX_IMAGE_SIZE_MB = 10;
 const MAX_IMAGE_SIZE_BYTES = MAX_IMAGE_SIZE_MB * 1024 * 1024;
@@ -284,6 +284,7 @@ export default function Chatbot({ studentInfo }) {
       }
     } catch (err) {
       console.error(err);
+      setChatError(err.response?.data?.detail || err.message || 'Could not load chat sessions.');
     }
   };
 
@@ -293,6 +294,7 @@ export default function Chatbot({ studentInfo }) {
       setDocuments(res.data);
     } catch (err) {
       console.error(err);
+      setUploadError(err.response?.data?.detail || err.message || 'Could not load study materials.');
     }
   };
 
@@ -796,6 +798,8 @@ export default function Chatbot({ studentInfo }) {
 
     setMessages((prev) => [...prev, tempUserMsg]);
     setLoading(true);
+    const streamController = new AbortController();
+    const streamTimeout = window.setTimeout(() => streamController.abort(), 180000);
 
     // Use SSE Streaming for instant real-time typing effect
     try {
@@ -807,13 +811,14 @@ export default function Chatbot({ studentInfo }) {
         if (currentConvId) formData.append('conversation_id', currentConvId);
         attachedDocuments.forEach((document) => formData.append('document_ids', document.id));
         formData.append('response_style', selectedStyle);
-        response = await fetch(`${import.meta.env.VITE_API_BASE_URL?.replace(/\/+$/, '') || '/api'}/chat/stream-image`, {
+        response = await fetch(`${API_BASE_URL}/chat/stream-image`, {
           credentials: 'include',
           method: 'POST',
           body: formData,
+          signal: streamController.signal,
         });
       } else {
-        response = await fetch(`${import.meta.env.VITE_API_BASE_URL?.replace(/\/+$/, '') || '/api'}/chat/stream`, {
+        response = await fetch(`${API_BASE_URL}/chat/stream`, {
           credentials: 'include',
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
@@ -823,6 +828,7 @@ export default function Chatbot({ studentInfo }) {
             document_ids: attachedDocuments.map((document) => document.id),
             response_style: selectedStyle,
           }),
+          signal: streamController.signal,
         });
       }
 
@@ -903,7 +909,9 @@ export default function Chatbot({ studentInfo }) {
     } catch (err) {
       if (imageToSend) {
         console.error('Image chat stream failed:', err);
-        setChatError(err.message || 'Image analysis failed. Please try again.');
+        setChatError(streamController.signal.aborted
+          ? 'The response timed out. The backend may be starting; please retry shortly.'
+          : err.message || 'Image analysis failed. Please try again.');
         setPendingImage(imageToSend);
         updateInputMessage(originalInputText);
         setMessages((prev) => prev.filter((message) => message.id !== tempUserMsg.id));
@@ -939,6 +947,7 @@ export default function Chatbot({ studentInfo }) {
         setChatError(fallbackErr.response?.data?.detail || fallbackErr.message || 'The AI response failed. Check the Gemini API configuration and try again.');
       }
     } finally {
+      window.clearTimeout(streamTimeout);
       setLoading(false);
       setAnalyzingImage(false);
     }

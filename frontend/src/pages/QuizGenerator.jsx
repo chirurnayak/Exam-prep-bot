@@ -54,7 +54,10 @@ export default function QuizGenerator({ studentInfo }) {
           ? current
           : [...current, Number(preSelectedDocId)]);
       }
-    }).catch(console.error);
+    }).catch((error) => {
+      console.error('Could not load quiz study materials:', error);
+      setUploadError(error.response?.data?.detail || error.message || 'Could not load study materials.');
+    });
   }, [preSelectedDocId]);
 
   const handleUploadFiles = async (event) => {
@@ -90,7 +93,9 @@ export default function QuizGenerator({ studentInfo }) {
     } catch (error) {
       console.error('Quiz source upload failed:', error);
       setUploadError(error.response?.data?.detail || error.message || 'PDF upload failed. Please try again.');
-      documentsApi.list().then((res) => setDocuments(res.data)).catch(console.error);
+      documentsApi.list().then((res) => setDocuments(res.data)).catch((refreshError) => {
+        console.error('Could not refresh quiz study materials:', refreshError);
+      });
     } finally {
       setUploadingFiles(false);
     }
@@ -185,7 +190,7 @@ export default function QuizGenerator({ studentInfo }) {
       }
     } catch (err) {
       console.error(err);
-      alert('Failed to submit quiz.');
+      alert(err.response?.data?.detail || err.message || 'Failed to submit quiz. Please try again.');
     } finally {
       setSubmitting(false);
     }

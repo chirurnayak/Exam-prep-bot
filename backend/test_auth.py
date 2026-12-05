@@ -8,11 +8,14 @@ from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
 from sqlalchemy.pool import StaticPool
 
+from fastapi import Response
+
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from app.database import Base, get_db
 from app.main import app
 from app.models import PasswordResetToken, User
+from app.routers.auth import _set_session_cookie
 from app.security import _auth_attempt_lock, _auth_attempts, password_hasher
 
 
@@ -56,6 +59,45 @@ class AuthenticationApiTests(unittest.IsolatedAsyncioTestCase):
                 "password": "Strong-Testing-123",
             },
         )
+
+    async def test_vercel_origin_is_allowed_for_credentialed_api_requests(self):
+        response = await self.client.options(
+            "/api/auth/signin",
+            headers={
+                "Origin": "https://exam-prep-bot-rho.vercel.app",
+                "Access-Control-Request-Method": "POST",
+                "Access-Control-Request-Headers": "content-type",
+            },
+        )
+
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertEqual(
+            response.headers["access-control-allow-origin"],
+            "https://exam-prep-bot-rho.vercel.app",
+        )
+        self.assertEqual(response.headers["access-control-allow-credentials"], "true")
+        self.assertIn("POST", response.headers["access-control-allow-methods"])
+
+        rejected = await self.client.options(
+            "/api/auth/signin",
+            headers={
+                "Origin": "https://untrusted.example",
+                "Access-Control-Request-Method": "POST",
+                "Access-Control-Request-Headers": "content-type",
+            },
+        )
+        self.assertEqual(rejected.status_code, 400)
+        self.assertNotIn("access-control-allow-origin", rejected.headers)
+
+    def test_production_session_cookie_supports_cross_origin_frontend(self):
+        response = Response()
+        with patch("app.routers.auth.SECURE_COOKIES", True):
+            _set_session_cookie(response, "test-session-token", remember_me=False)
+
+        cookie = response.headers["set-cookie"].lower()
+        self.assertIn("httponly", cookie)
+        self.assertIn("secure", cookie)
+        self.assertIn("samesite=none", cookie)
 
     async def test_registration_signin_session_persistence_and_logout(self):
         registered = await self.register(" STUDENT@example.com ")

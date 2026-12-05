@@ -33,6 +33,7 @@ export default function Dashboard({ studentInfo, geminiStatus }) {
   const navigate = useNavigate();
   const [stats, setStats] = useState(null);
   const [loading, setLoading] = useState(true);
+  const [statsError, setStatsError] = useState('');
 
   const fetchStats = async () => {
     try {
@@ -40,6 +41,7 @@ export default function Dashboard({ studentInfo, geminiStatus }) {
       setStats(res.data);
     } catch (err) {
       console.error('Error fetching dashboard stats:', err);
+      setStatsError(err.response?.data?.detail || err.message || 'Could not load dashboard statistics.');
     } finally {
       setLoading(false);
     }
@@ -98,6 +100,11 @@ export default function Dashboard({ studentInfo, geminiStatus }) {
       </div>
 
       {/* Primary Stat Cards */}
+      {statsError && (
+        <p role="alert" className="rounded-xl border border-rose-200 bg-rose-50 px-4 py-3 text-xs text-rose-700">
+          {statsError}
+        </p>
+      )}
       <div className="grid grid-cols-1 sm:grid-cols-3 gap-5">
         {/* Stat 1 */}
         <div className="premium-card premium-card-hover premium-stat p-5 rounded-2xl">
@@ -111,7 +118,7 @@ export default function Dashboard({ studentInfo, geminiStatus }) {
           </div>
           <div className="mt-3">
             <span className="text-3xl font-bold text-slate-900">
-              {loading ? '...' : stats?.total_documents ?? 0}
+              {loading ? '...' : statsError ? '—' : stats?.total_documents ?? 0}
             </span>
             <p className="text-xs text-slate-500 mt-1">
               Uploaded PDFs & textbooks indexed
@@ -137,7 +144,7 @@ export default function Dashboard({ studentInfo, geminiStatus }) {
           </div>
           <div className="mt-3">
             <span className="text-3xl font-bold text-slate-900">
-              {loading ? '...' : stats?.total_questions_asked ?? 0}
+              {loading ? '...' : statsError ? '—' : stats?.total_questions_asked ?? 0}
             </span>
             <p className="text-xs text-slate-500 mt-1">
               Concepts explained by tutor
@@ -164,7 +171,7 @@ export default function Dashboard({ studentInfo, geminiStatus }) {
           </div>
           <div className="mt-3">
             <span className="text-3xl font-bold text-slate-900">
-              {loading ? '...' : stats?.total_quizzes_completed ?? 0}
+              {loading ? '...' : statsError ? '—' : stats?.total_quizzes_completed ?? 0}
             </span>
             <p className="text-xs text-slate-500 mt-1">
               Practice tests evaluated with feedback

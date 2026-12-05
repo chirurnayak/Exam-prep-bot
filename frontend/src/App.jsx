@@ -94,7 +94,7 @@ function AppContent() {
           setAuth({
             loading: false,
             user: null,
-            error: err.response?.data?.detail || 'Could not connect to the service.',
+            error: err.response?.data?.detail || err.message || 'Could not connect to the service.',
           });
         }
       });

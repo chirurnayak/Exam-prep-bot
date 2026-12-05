@@ -19,4 +19,6 @@ services:
       - key: GEMINI_MODEL
         value: gemini-3.5-flash-lite
       - key: FRONTEND_ORIGINS
-        value: https://exam-prep-bot-frontend.onrender.com
+        value: https://exam-prep-bot-rho.vercel.app
+      - key: FRONTEND_URL
+        value: https://exam-prep-bot-rho.vercel.app

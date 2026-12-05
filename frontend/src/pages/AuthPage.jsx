@@ -97,7 +97,7 @@ export default function AuthPage({ onAuthenticated }) {
           ? detail
           : Array.isArray(detail)
             ? detail.map((item) => item.msg).join(' ')
-            : 'Could not reach the service. Check your connection and try again.',
+            : requestError.message || 'Could not reach the service. Check your connection and try again.',
       );
     } finally {
       setSubmitting(false);

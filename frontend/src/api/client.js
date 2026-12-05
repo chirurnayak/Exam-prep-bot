@@ -1,13 +1,26 @@
 import axios from 'axios';
 
-const apiBaseUrl = import.meta.env.VITE_API_BASE_URL?.replace(/\/+$/, '') || '/api';
+const configuredApiBaseUrl = import.meta.env.VITE_API_BASE_URL?.trim().replace(/\/+$/, '');
+export const API_BASE_URL = configuredApiBaseUrl
+  ? (/\/api$/i.test(configuredApiBaseUrl) ? configuredApiBaseUrl : `${configuredApiBaseUrl}/api`)
+  : '/api';
 
 const api = axios.create({
-  baseURL: apiBaseUrl,
+  baseURL: API_BASE_URL,
   withCredentials: true,
+  timeout: 180000,
   headers: {
     'Content-Type': 'application/json',
   },
+});
+
+api.interceptors.response.use(undefined, (error) => {
+  if (!error.response && error.code !== 'ERR_CANCELED') {
+    error.message = error.code === 'ECONNABORTED'
+      ? 'The backend did not respond in time. Render may be starting; please retry shortly.'
+      : 'Could not reach the backend. Check your connection and retry; the Render service may be waking up.';
+  }
+  return Promise.reject(error);
 });
 
 export const authApi = {
@@ -66,6 +79,7 @@ export const examinationApi = {
   get: (id) => api.get(`/examinations/detail/${id}`),
   previewSources: (formData) => api.post('/examinations/sources/preview', formData, {
     headers: { 'Content-Type': 'multipart/form-data' },
+    timeout: 300000,
   }),
   start: (id) => api.post(`/examinations/${id}/start`),
   getAttempt: (id) => api.get(`/examinations/attempts/${id}`),

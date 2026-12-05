@@ -39,6 +39,7 @@ export default function Settings({ onUpdateStudentInfo, geminiStatus, onGeminiSt
   const [testResult, setTestResult] = useState(null);
   const [saving, setSaving] = useState(false);
   const [saveMessage, setSaveMessage] = useState(null);
+  const [loadError, setLoadError] = useState('');
 
   useEffect(() => {
     fetchSettings();
@@ -61,6 +62,7 @@ export default function Settings({ onUpdateStudentInfo, geminiStatus, onGeminiSt
       setSubjectsText((d.subjects || []).join(', '));
     } catch (err) {
       console.error(err);
+      setLoadError(err.response?.data?.detail || err.message || 'Could not load your settings.');
     }
   };
 
@@ -107,7 +109,10 @@ export default function Settings({ onUpdateStudentInfo, geminiStatus, onGeminiSt
         onUpdateStudentInfo(res.data);
       }
     } catch (err) {
-      setSaveMessage({ type: 'error', text: 'Failed to update settings.' });
+      setSaveMessage({
+        type: 'error',
+        text: err.response?.data?.detail || err.message || 'Failed to update settings.',
+      });
     } finally {
       setSaving(false);
     }
@@ -127,6 +132,11 @@ export default function Settings({ onUpdateStudentInfo, geminiStatus, onGeminiSt
           Customize your academic profile, Gemini AI connection, and default answer style.
         </p>
       </div>
+      {loadError && (
+        <p role="alert" className="rounded-xl border border-rose-200 bg-rose-50 px-4 py-3 text-xs text-rose-700">
+          {loadError}
+        </p>
+      )}
 
       <form onSubmit={handleSave} className="space-y-6">
         {/* Student Profile Card */}

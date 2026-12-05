@@ -25,6 +25,8 @@ export default function QuizHistory() {
   const [loadingDetail, setLoadingDetail] = useState(false);
   const [deletingAttemptId, setDeletingAttemptId] = useState(null);
   const [deleteError, setDeleteError] = useState('');
+  const [historyError, setHistoryError] = useState('');
+  const [detailError, setDetailError] = useState('');
 
   useEffect(() => {
     fetchHistory();
@@ -42,6 +44,7 @@ export default function QuizHistory() {
       setHistory(res.data);
     } catch (err) {
       console.error(err);
+      setHistoryError(err.response?.data?.detail || err.message || 'Could not load quiz history.');
     } finally {
       setLoading(false);
     }
@@ -49,12 +52,14 @@ export default function QuizHistory() {
 
   const loadAttemptDetail = async (attemptId) => {
     setLoadingDetail(true);
+    setDetailError('');
     try {
       const res = await quizApi.getAttempt(attemptId);
       setSelectedAttempt(res.data);
       setSearchParams({ attempt: attemptId });
     } catch (err) {
       console.error(err);
+      setDetailError(err.response?.data?.detail || err.message || 'Could not load this quiz attempt.');
     } finally {
       setLoadingDetail(false);
     }
@@ -105,6 +110,16 @@ export default function QuizHistory() {
 
       {/* History List Table / Cards */}
       <div className="premium-panel rounded-2xl overflow-hidden">
+        {historyError && (
+          <div role="alert" className="mx-4 mt-4 rounded-xl border border-[#EFBABA] bg-[#FCE8E8] px-3 py-2 text-xs font-medium text-[#8E2824]">
+            {historyError}
+          </div>
+        )}
+        {detailError && (
+          <div role="alert" className="mx-4 mt-4 rounded-xl border border-[#EFBABA] bg-[#FCE8E8] px-3 py-2 text-xs font-medium text-[#8E2824]">
+            {detailError}
+          </div>
+        )}
         {deleteError && (
           <div role="alert" className="mx-4 mt-4 rounded-xl border border-[#EFBABA] bg-[#FCE8E8] px-3 py-2 text-xs font-medium text-[#8E2824]">
             {deleteError}
@@ -114,7 +129,7 @@ export default function QuizHistory() {
           <div className="py-12 text-center text-xs text-slate-400">
             Loading past quiz attempts...
           </div>
-        ) : history.length === 0 ? (
+        ) : historyError ? null : history.length === 0 ? (
           <div className="py-12 text-center text-slate-400 p-6">
             <History className="w-10 h-10 mx-auto text-slate-300 mb-2" />
             <p className="text-xs font-semibold text-slate-600">No quiz records found</p>
@@ -180,10 +195,11 @@ export default function QuizHistory() {
 
                   <button
                     onClick={() => loadAttemptDetail(item.id)}
+                    disabled={loadingDetail}
                     className="px-3.5 py-2 rounded-xl bg-slate-100 hover:bg-brand-50 hover:text-brand-700 text-slate-700 font-semibold text-xs flex items-center gap-1.5 transition-colors"
                   >
                     <Eye className="w-3.5 h-3.5" />
-                    Review
+                    {loadingDetail ? 'Loading...' : 'Review'}
                   </button>
                   <button
                     onClick={() => deleteAttempt(item)}

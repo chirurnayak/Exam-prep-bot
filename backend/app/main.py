@@ -39,7 +39,7 @@ app = FastAPI(
     lifespan=lifespan,
 )
 
-frontend_origins = [
+configured_frontend_origins = [
     origin.strip().rstrip("/")
     for origin in os.getenv(
         "FRONTEND_ORIGINS",
@@ -47,6 +47,10 @@ frontend_origins = [
     ).split(",")
     if origin.strip()
 ]
+frontend_origins = list(dict.fromkeys([
+    "https://exam-prep-bot-rho.vercel.app",
+    *configured_frontend_origins,
+]))
 
 
 @app.middleware("http")
@@ -75,8 +79,8 @@ app.add_middleware(
     CORSMiddleware,
     allow_origins=frontend_origins,
     allow_credentials=True,
-    allow_methods=["*"],
-    allow_headers=["*"],
+    allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
+    allow_headers=["Accept", "Authorization", "Content-Type"],
 )
 
 from fastapi.staticfiles import StaticFiles
