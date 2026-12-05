@@ -89,7 +89,7 @@ class AuthenticationApiTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(rejected.status_code, 400)
         self.assertNotIn("access-control-allow-origin", rejected.headers)
 
-    def test_production_session_cookie_supports_cross_origin_frontend(self):
+    def test_production_session_cookie_is_secure_and_same_site(self):
         response = Response()
         with patch("app.routers.auth.SECURE_COOKIES", True):
             _set_session_cookie(response, "test-session-token", remember_me=False)
@@ -97,7 +97,7 @@ class AuthenticationApiTests(unittest.IsolatedAsyncioTestCase):
         cookie = response.headers["set-cookie"].lower()
         self.assertIn("httponly", cookie)
         self.assertIn("secure", cookie)
-        self.assertIn("samesite=none", cookie)
+        self.assertIn("samesite=lax", cookie)
 
     async def test_registration_signin_session_persistence_and_logout(self):
         registered = await self.register(" STUDENT@example.com ")

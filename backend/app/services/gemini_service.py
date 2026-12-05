@@ -29,8 +29,9 @@ class GeminiService:
 
     def _get_client(self):
         if not self.api_key:
+            logger.error("Gemini API key is not configured (model=%s).", self.model)
             raise GeminiServiceError(
-                "Gemini is not configured. Set GEMINI_API_KEY in backend/.env and restart the backend."
+                "Gemini is not configured. Set GEMINI_API_KEY in the backend environment and restart the service."
             )
         if self._client is None:
             self._client = genai.Client(
@@ -40,37 +41,54 @@ class GeminiService:
         return self._client
 
     def _api_error(self, exc: Exception) -> GeminiServiceError:
-        message = str(exc).casefold()
-        if "429" in message or "quota" in message or "rate limit" in message:
+        message = " ".join((
+            str(exc),
+            str(getattr(exc, "message", "") or ""),
+            str(getattr(exc, "status", "") or ""),
+        )).casefold()
+        status_code = getattr(exc, "code", None)
+        status_code = status_code if isinstance(status_code, int) else None
+        logger.warning(
+            "Gemini request failed (model=%s, error_type=%s, status_code=%s, status=%s).",
+            self.model,
+            type(exc).__name__,
+            status_code,
+            getattr(exc, "status", None),
+        )
+
+        if isinstance(exc, (TimeoutError, asyncio.TimeoutError)) or "timeout" in message or "timed out" in message:
+            return GeminiServiceError(
+                "Gemini did not respond before the request timed out. Please try again."
+            )
+        if status_code == 429 or any(term in message for term in ("quota", "rate limit", "resource_exhausted", "resource exhausted")):
             return GeminiServiceError(
                 "Gemini API rate limit or quota reached. Check your Google AI Studio project and try again later."
             )
-        if "500" in message or "502" in message or "503" in message or "servererror" in message:
+        if status_code in {500, 502, 503, 504} or any(
+            term in message for term in ("500", "502", "503", "504", "servererror", "internal")
+        ):
             return GeminiServiceError(
                 "Gemini is temporarily unavailable. Please try again shortly."
             )
         if (
-            "api key" in message
+            status_code in {401, 403}
+            or "api key" in message
             or "api_key" in message
             or "unauthorized" in message
             or "permission" in message
             or "401" in message
             or "403" in message
+            or "permission_denied" in message
         ):
             return GeminiServiceError(
-                "Gemini rejected the configured API key. Verify GEMINI_API_KEY in backend/.env."
+                "Gemini rejected the configured API key or project permissions. Verify GEMINI_API_KEY and the Google AI Studio project configuration."
             )
-        if "404" in message or "not found" in message or "unsupported model" in message:
+        if status_code == 404 or any(term in message for term in ("404", "not found", "unsupported model", "model_not_found")):
             return GeminiServiceError(
-                f"The configured Gemini model '{self.model}' is unavailable. Check GEMINI_MODEL in backend/.env."
+                f"The configured Gemini model '{self.model}' is unavailable. Check GEMINI_MODEL in the backend environment."
             )
-        if "timeout" in message or "timed out" in message:
-            return GeminiServiceError(
-                "Gemini did not respond before the request timed out. Please try again."
-            )
-        logger.warning("Gemini API request failed (%s).", type(exc).__name__)
         return GeminiServiceError(
-            "Gemini could not complete the request. Check the backend connection and try again."
+            "Gemini could not complete the request. Check the API key, model availability, Google AI Studio quota, and backend connection."
         )
 
     async def generate_text(

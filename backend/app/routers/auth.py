@@ -82,7 +82,7 @@ def _set_session_cookie(response: Response, token: str, remember_me: bool) -> No
         value=token,
         httponly=True,
         secure=SECURE_COOKIES,
-        samesite="none" if SECURE_COOKIES else "lax",
+        samesite="lax",
         path="/api",
     )
     if remember_me:
@@ -277,7 +277,7 @@ def sign_out(request: Request, response: Response, db: Session = Depends(get_db)
         key=SESSION_COOKIE_NAME,
         httponly=True,
         secure=SECURE_COOKIES,
-        samesite="none" if SECURE_COOKIES else "lax",
+        samesite="lax",
         path="/api",
     )
     return {"message": "Signed out."}

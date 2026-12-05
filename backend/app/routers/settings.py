@@ -1,3 +1,5 @@
+import logging
+
 from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy.orm import Session
 from app.database import get_db
@@ -9,6 +11,7 @@ from app.config import GEMINI_MODEL
 from app.services.gemini_service import GeminiServiceError, gemini_service
 
 router = APIRouter(prefix="/api/settings", tags=["Settings"])
+logger = logging.getLogger(__name__)
 
 @router.get("/")
 def get_settings(
@@ -95,11 +98,9 @@ def update_settings(
 @router.post("/test-gemini")
 async def test_gemini_connection(user: User = Depends(require_ai_user)):
     try:
-        return await gemini_service.test_connection()
+        result = await gemini_service.test_connection()
+        logger.info("Gemini connection test succeeded (model=%s).", result["model"])
+        return result
     except GeminiServiceError as exc:
-        return {
-            "connected": False,
-            "provider": "Google Gemini",
-            "model": GEMINI_MODEL,
-            "message": str(exc),
-        }
+        logger.warning("Gemini connection test failed (model=%s): %s", GEMINI_MODEL, exc)
+        raise HTTPException(status_code=503, detail=str(exc)) from exc

@@ -194,10 +194,10 @@ The root `render.yaml` defines a free Render web service for FastAPI. `frontend/
 
 1. Import the GitHub repository into Vercel, set the root directory to `frontend`, and deploy with the Vite preset, `npm ci`, `npm run build`, and `dist` output.
 2. Connect the same repository to Render and create a Blueprint from `render.yaml`. Set `GEMINI_API_KEY` in the Render API service's environment using the Google AI Studio key. Set `FRONTEND_ORIGINS` to the exact deployed Vercel site origin (scheme and hostname only, no path or trailing slash).
-3. If Render assigns a different service URL than the configured rewrite target, update `frontend/vercel.json` and redeploy Vercel. Leaving `VITE_API_BASE_URL` empty uses this same-origin proxy. If setting it to the Render service origin, the frontend appends `/api` when needed and sends credentialed cross-origin requests; the backend must allow the exact Vercel origin.
+3. If Render assigns a different service URL than the configured rewrite target, update `frontend/vercel.json` and redeploy Vercel. Production frontend requests use the same-origin `/api` proxy so the HTTP-only session cookie is retained; `VITE_API_BASE_URL` only selects a direct API base during local development.
 4. Verify the API at `https://YOUR_RENDER_SERVICE.onrender.com/api/health`, then open the Vercel site and create an account. Passwords must be at least 12 characters.
 
-The Render Blueprint sets `APP_ENV=production` so cross-origin session cookies are Secure, HttpOnly, and SameSite=None. Only the API reads `GEMINI_API_KEY`; never put it in frontend code, a `VITE_` variable, or GitHub. The API applies default quotas of 20 AI operations per account per day and 100 total per day.
+The Render Blueprint sets `APP_ENV=production` so session cookies are Secure, HttpOnly, and SameSite=Lax. Only the API reads `GEMINI_API_KEY`; never put it in frontend code, a `VITE_` variable, or GitHub. The API applies default quotas of 20 AI operations per account per day and 100 total per day.
 
 For local chatbot testing, `DEV_AI_TEST_MODE=true` may be set in `backend/.env` only while `APP_ENV=development`. This skips only the per-account daily cap; requests still require an authenticated account, are recorded, and remain subject to the shared daily cap. The backend refuses to start if this mode is enabled with `APP_ENV=production`.
 
